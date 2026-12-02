@@ -1,0 +1,5 @@
+{
+ "name":"json-cleaner","version":"1.0.0","description":"Validate, format, minify, and optionally sort JSON object keys.","category":"data","mode":"sync","timeout_ms":3000,
+ "input_schema":{"type":"object","properties":{"data":{"type":"string","minLength":1,"maxLength":1000000},"operation":{"type":"string","enum":["validate","pretty","minify"],"default":"pretty"},"sort_keys":{"type":"boolean","default":false}},"required":["data"],"additionalProperties":false},
+ "output_schema":{"type":"object","properties":{"valid":{"type":"boolean"},"operation":{"type":"string"},"result":{"type":"string"},"error":{"type":"string"}},"required":["valid","operation","result"],"additionalProperties":false}
+}
