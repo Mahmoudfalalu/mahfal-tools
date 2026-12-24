@@ -32,7 +32,7 @@ cp .env.example .env
 npm run dev:mcp:http
 ```
 
-The HTTP MCP endpoint listens on `http://localhost:8788/mcp` by default. It requires `Authorization: Bearer <MAHFAL_MCP_BEARER_TOKEN>`. Before exposing it outside your device/network, put it behind HTTPS and keep both tokens in the hosting provider's secret manager. Never commit a real token or place it in a tool argument.
+The HTTP MCP endpoint listens on `http://localhost:8788/mcp` by default. It requires `Authorization: Bearer <MAHFAL_MCP_BEARER_TOKEN>`. The REST `/api/tools/circleci-inspector` route is protected by the same bearer token. Before exposing either endpoint outside your device/network, put it behind HTTPS and keep both tokens in the hosting provider's secret manager. Never commit a real token or place it in a tool argument.
 
 ## CircleCI read-only integration
 
