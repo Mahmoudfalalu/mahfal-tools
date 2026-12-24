@@ -36,8 +36,8 @@ app.post("/mcp",requireBearerToken,async(req,res)=>{
   const server=createMcpServer();
   const transport=new StreamableHTTPServerTransport({sessionIdGenerator:undefined});
   res.on("close",()=>{
-    void transport.close().catch(()=>undefined);
-    void server.close().catch(()=>undefined);
+    void transport.close();
+    void server.close();
   });
   try{
     await server.connect(transport);
