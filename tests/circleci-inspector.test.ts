@@ -51,7 +51,7 @@ describe("circleci-inspector",()=>{
       artifact_url:"https://12345-gh.circle-artifacts.com/0/diagnostics/unit-test-gradle.log"
     });
     const [url,init]=fetchMock.mock.calls[0] as unknown as [string,RequestInit];
-    expect(url).toContain("circle-artifacts.com");
+    expect(String(url)).toContain("circle-artifacts.com");
     expect(init.method).toBe("GET");
     expect(new Headers(init.headers).get("Circle-Token")).toBe("test-secret");
     expect(result.result).toMatchObject({data:{content:"Gradle test failure details"}});
