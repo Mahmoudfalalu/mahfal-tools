@@ -15,7 +15,7 @@ Health: GET http://localhost:8787/health
 
 Example:
 ```bash
-curl -X POST http://localhost:8787/api/tools/json-cleaner -H 'content-type: application/json' -d '{"data":"{\\"z\\":1,\\"a\\":2}","operation":"pretty","sort_keys":true}'
+curl -X POST http://localhost:8787/api/tools/json-cleaner -H 'content-type: application/json' -d '{"data":"{\"z\":1,\"a\":2}","operation":"pretty","sort_keys":true}'
 ```
 
 ## MCP transports
