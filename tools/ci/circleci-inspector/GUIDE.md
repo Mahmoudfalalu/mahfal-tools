@@ -71,6 +71,17 @@ Use the MCP tool `circleci-inspector`:
 
 Paginated responses include `next_page_token`; pass that value as `page_token` to retrieve the next page.
 
+## 5. Generate a report locally from Termux
+
+When a direct ChatGPT custom MCP connection is unavailable, run:
+
+```bash
+npm install
+npm run circleci:report -- --pipeline-number 100
+```
+
+The script uses the two CircleCI environment values from `.env`, retrieves all pages of pipeline/workflow/job/test/artifact metadata, and includes text log/XML artifacts under the configured size limits. It writes `reports/circleci-pipeline-100.md`. Upload that Markdown report to ChatGPT; the CircleCI token remains on your device.
+
 ## Security boundaries
 
 - CircleCI token is never an MCP argument and is never returned to the caller.
