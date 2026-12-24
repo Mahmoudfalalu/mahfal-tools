@@ -10,7 +10,8 @@ const operations=[
   "list_workflow_jobs",
   "get_job",
   "get_tests",
-  "list_artifacts"
+  "list_artifacts",
+  "get_artifact"
 ] as const;
 
 export function createMcpServer(){
@@ -41,7 +42,8 @@ export function createMcpServer(){
       workflow_id:z.string().min(1).max(256).optional(),
       job_id:z.string().min(1).max(256).optional(),
       job_number:z.number().int().positive().optional(),
-      page_token:z.string().max(2048).optional()
+      page_token:z.string().max(2048).optional(),
+      artifact_url:z.string().url().max(2048).optional()
     }
   },async(args)=>{
     const tool=getTool("circleci-inspector");
