@@ -1,6 +1,6 @@
 import "dotenv/config";
 import {timingSafeEqual} from "node:crypto";
-import express from "express";
+import express,{type Request,type Response} from "express";
 import cors from "cors";
 import {getTool,listTools} from "../../../packages/core/registry.js";
 import {runTool} from "../../../packages/core/runner.js";
@@ -10,7 +10,7 @@ const app=express();app.use(cors());app.use(express.json({limit:"1mb"}));
 app.get("/health",(_req,res)=>res.json({status:"ok",service:"mahfal-tools-api"}));
 app.get("/api/tools",(_req,res)=>res.json({tools:listTools()}));
 
-function authorizeCircleCiRequest(req:express.Request,res:express.Response):boolean{
+function authorizeCircleCiRequest(req:Request,res:Response):boolean{
   const expected=process.env.MAHFAL_MCP_BEARER_TOKEN;
   if(!expected){
     res.status(503).json({error:{code:"AUTH_NOT_CONFIGURED",message:"CircleCI tool access is not configured."}});
