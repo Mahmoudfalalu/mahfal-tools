@@ -32,7 +32,7 @@ describe("circleci-inspector",()=>{
   it("uses the configured project slug for pipeline listing",async()=>{
     vi.stubEnv("CIRCLECI_API_TOKEN","test-secret");
     vi.stubEnv("CIRCLECI_PROJECT_SLUG","gh/acme/mobile-app");
-    const fetchMock=vi.fn(async()=>new Response(JSON.stringify({items:[]}),{status:200}));
+    const fetchMock=vi.fn(async(_url: string)=>new Response(JSON.stringify({items:[]}),{status:200}));
     vi.stubGlobal("fetch",fetchMock);
 
     await runTool(tool,{operation:"list_pipelines"});
