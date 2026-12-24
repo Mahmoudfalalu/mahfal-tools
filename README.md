@@ -52,6 +52,17 @@ The MCP tool `circleci-inspector` supports:
 - `list_artifacts`: list a job's artifacts.
 - `get_artifact`: download and return a text artifact (for example, a Gradle log or JUnit XML file) from an HTTPS CircleCI artifact host. Text downloads are capped at 2 MB.
 
+## Export a diagnostic report from Termux
+
+If you cannot connect ChatGPT to a custom MCP server, generate a local report and upload it into the conversation:
+
+```bash
+npm install
+npm run circleci:report -- --pipeline-number 100
+```
+
+The script reads `CIRCLECI_API_TOKEN` and `CIRCLECI_PROJECT_SLUG` from `.env`, follows pagination, collects failed test messages/source traces, lists artifacts, and includes bounded text `.log`, `.txt`, `.xml`, and `.json` artifacts. It writes `reports/circleci-pipeline-100.md`. Upload that report here for analysis. The token stays on your device.
+
 All CircleCI operations are GET-only. The integration cannot trigger, rerun, cancel, approve, or modify pipelines or jobs. API responses are capped at 5 MB. CircleCI rate limits are respected by returning a retryable error rather than automatically polling.
 
 ## Create a tool
