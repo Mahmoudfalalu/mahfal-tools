@@ -7,7 +7,8 @@ type Operation =
   | "list_workflow_jobs"
   | "get_job"
   | "get_tests"
-  | "list_artifacts";
+  | "list_artifacts"
+  | "get_artifact";
 
 interface CircleCiInput {
   operation: Operation;
@@ -17,6 +18,7 @@ interface CircleCiInput {
   job_id?: string;
   job_number?: number;
   page_token?: string;
+  artifact_url?: string;
 }
 
 const BASE_URL = "https://circleci.com/api/v2";
@@ -74,6 +76,42 @@ export async function handleCircleCiInspector(rawInput: unknown): Promise<Record
   const token = process.env.CIRCLECI_API_TOKEN;
   if (!token || token.trim().length === 0) {
     throw new ToolError("CIRCLECI_NOT_CONFIGURED", "Set CIRCLECI_API_TOKEN in the MAHFAL Tools server environment.", 503);
+  }
+
+  if (input.operation === "get_artifact") {
+    let artifactUrl: URL;
+    try {
+      artifactUrl = new URL(required(input.artifact_url, "artifact_url"));
+    } catch {
+      throw new ToolError("INVALID_ARTIFACT_URL", "A valid CircleCI artifact URL is required.");
+    }
+    if (artifactUrl.protocol !== "https:" ||
+        !(artifactUrl.hostname === "circle-artifacts.com" || artifactUrl.hostname.endsWith(".circle-artifacts.com")) ||
+        artifactUrl.username || artifactUrl.password) {
+      throw new ToolError("INVALID_ARTIFACT_URL", "Artifact downloads are restricted to HTTPS CircleCI artifact hosts.");
+    }
+    let artifactResponse: Response;
+    try {
+      artifactResponse = await fetch(artifactUrl, {
+        method: "GET",
+        headers: {"Circle-Token": token, Accept: "text/plain, application/xml, application/json"},
+        signal: AbortSignal.timeout(15_000)
+      });
+    } catch {
+      throw new ToolError("CIRCLECI_NETWORK_ERROR", "Could not download the CircleCI artifact.", 502);
+    }
+    if (!artifactResponse.ok) {
+      throw new ToolError("CIRCLECI_ARTIFACT_ERROR", `CircleCI artifact download failed with HTTP ${artifactResponse.status}.`, 502);
+    }
+    const contentType = artifactResponse.headers.get("content-type") ?? "application/octet-stream";
+    const content = await artifactResponse.text();
+    if (Buffer.byteLength(content, "utf8") > 2 * 1024 * 1024) {
+      throw new ToolError("CIRCLECI_ARTIFACT_TOO_LARGE", "Text artifact exceeded the 2 MB safety limit.", 413);
+    }
+    if (content.includes("\\u0000") || content.includes("\\uFFFD")) {
+      throw new ToolError("CIRCLECI_ARTIFACT_NOT_TEXT", "This artifact is not valid UTF-8 text and cannot be displayed.", 415);
+    }
+    return {operation: input.operation, data: {content_type: contentType, content}};
   }
 
   const target = endpoint(input);
