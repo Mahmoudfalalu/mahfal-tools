@@ -46,8 +46,8 @@ app.post("/mcp",requireBearerToken,async(req,res)=>{
     if(!res.headersSent){
       res.status(500).json({error:{code:"MCP_REQUEST_FAILED",message:"MCP request could not be completed."}});
     }
-    void transport.close().catch(()=>undefined);
-    void server.close().catch(()=>undefined);
+    void transport.close();
+    void server.close();
   }
 });
 
