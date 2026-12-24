@@ -39,6 +39,35 @@ describe("circleci-inspector",()=>{
     expect(String(fetchMock.mock.calls[0][0])).toBe("https://circleci.com/api/v2/project/gh/acme/mobile-app/pipeline");
   });
 
+  it("downloads bounded text artifacts from CircleCI artifact hosts",async()=>{
+    vi.stubEnv("CIRCLECI_API_TOKEN","test-secret");
+    const fetchMock=vi.fn(async(_url: string,init?:RequestInit)=>new Response("Gradle test failure details",{
+      status:200,headers:{"content-type":"text/plain"}
+    }));
+    vi.stubGlobal("fetch",fetchMock);
+
+    const result=await runTool(tool,{
+      operation:"get_artifact",
+      artifact_url:"https://12345-gh.circle-artifacts.com/0/diagnostics/unit-test-gradle.log"
+    });
+    const [url,init]=fetchMock.mock.calls[0] as unknown as [string,RequestInit];
+    expect(url).toContain("circle-artifacts.com");
+    expect(init.method).toBe("GET");
+    expect(new Headers(init.headers).get("Circle-Token")).toBe("test-secret");
+    expect(result.result).toMatchObject({data:{content:"Gradle test failure details"}});
+  });
+
+  it("rejects non-CircleCI artifact hosts",async()=>{
+    vi.stubEnv("CIRCLECI_API_TOKEN","test-secret");
+    const fetchMock=vi.fn();
+    vi.stubGlobal("fetch",fetchMock);
+    await expect(runTool(tool,{
+      operation:"get_artifact",
+      artifact_url:"https://attacker.example/secret"
+    })).rejects.toThrow("restricted to HTTPS CircleCI artifact hosts");
+    expect(fetchMock).not.toHaveBeenCalled();
+  });
+
   it("refuses to run when the token is missing",async()=>{
     await expect(runTool(tool,{operation:"list_pipelines",project_slug:"gh/acme/mobile-app"}))
       .rejects.toThrow("Set CIRCLECI_API_TOKEN");
