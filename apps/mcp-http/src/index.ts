@@ -1,3 +1,4 @@
+import "dotenv/config";
 import {timingSafeEqual} from "node:crypto";
 import express,{type NextFunction,type Request,type Response} from "express";
 import {StreamableHTTPServerTransport} from "@modelcontextprotocol/sdk/server/streamableHttp.js";
