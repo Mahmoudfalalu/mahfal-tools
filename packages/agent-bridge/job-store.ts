@@ -36,6 +36,7 @@ export interface AgentJob {
   status: JobStatus;
   createdAt: string;
   updatedAt: string;
+  leaseUntil: string | null;
   error: string | null;
 }
 
@@ -94,6 +95,7 @@ function asJob(row: Record<string, unknown> | undefined): AgentJob | null {
     status: row.status as JobStatus,
     createdAt: String(row.created_at),
     updatedAt: String(row.updated_at),
+    leaseUntil: row.lease_until === null ? null : String(row.lease_until),
     error: row.error === null ? null : String(row.error)
   };
 }
@@ -141,6 +143,7 @@ export class AgentJobStore {
         status TEXT NOT NULL,
         created_at TEXT NOT NULL,
         updated_at TEXT NOT NULL,
+        lease_until TEXT,
         error TEXT
       );
       CREATE INDEX IF NOT EXISTS idx_agent_jobs_status_created
@@ -206,7 +209,10 @@ export class AgentJobStore {
     return rows.map(row => asJob(row)!);
   }
 
-  claimNextJob(): AgentJob | null {
+  claimNextJob(leaseMs = 60_000): AgentJob | null {
+    if (!Number.isInteger(leaseMs) || leaseMs < 5_000 || leaseMs > 3_600_000) {
+      throw new Error("Lease duration must be between 5 seconds and 1 hour.");
+    }
     this.db.exec("BEGIN IMMEDIATE;");
     try {
       const row = this.db.prepare(
@@ -218,10 +224,12 @@ export class AgentJobStore {
         return null;
       }
 
-      const now = new Date().toISOString();
+      const nowDate = new Date();
+      const now = nowDate.toISOString();
+      const leaseUntil = new Date(nowDate.getTime() + leaseMs).toISOString();
       const changed = this.db.prepare(
-        "UPDATE agent_jobs SET status='running',updated_at=? WHERE id=? AND status='queued'"
-      ).run(now, String(row.id));
+        "UPDATE agent_jobs SET status='running',updated_at=?,lease_until=? WHERE id=? AND status='queued'"
+      ).run(now, leaseUntil, String(row.id));
 
       if (Number(changed.changes) !== 1) {
         this.db.exec("ROLLBACK;");
@@ -264,7 +272,7 @@ export class AgentJobStore {
         VALUES(?,?,?,?,?,?,NULL,NULL)
       `).run(id, jobId, action, encoded, "pending", now);
       this.db.prepare(
-        "UPDATE agent_jobs SET status='awaiting_approval',updated_at=? WHERE id=?"
+        "UPDATE agent_jobs SET status='awaiting_approval',updated_at=?,lease_until=NULL WHERE id=?"
       ).run(now, jobId);
       this.audit(jobId, "approval_requested", { approvalId: id, action });
       this.db.exec("COMMIT;");
@@ -315,7 +323,7 @@ export class AgentJobStore {
         "UPDATE agent_approvals SET status=?,decided_at=?,actor=? WHERE id=? AND status='pending'"
       ).run(decision, now, actor, approvalId);
       this.db.prepare(
-        "UPDATE agent_jobs SET status=?,updated_at=?,error=? WHERE id=?"
+        "UPDATE agent_jobs SET status=?,updated_at=?,error=?,lease_until=NULL WHERE id=?"
       ).run(
         decision === "approved" ? "queued" : "cancelled",
         now,
@@ -331,6 +339,45 @@ export class AgentJobStore {
       throw error;
     }
     return this.getApproval(approvalId)!;
+  }
+
+  heartbeatJob(jobId: string, leaseMs = 60_000): AgentJob {
+    if (!Number.isInteger(leaseMs) || leaseMs < 5_000 || leaseMs > 3_600_000) {
+      throw new Error("Lease duration must be between 5 seconds and 1 hour.");
+    }
+    const nowDate = new Date();
+    const now = nowDate.toISOString();
+    const leaseUntil = new Date(nowDate.getTime() + leaseMs).toISOString();
+    const result = this.db.prepare(
+      "UPDATE agent_jobs SET updated_at=?,lease_until=? WHERE id=? AND status='running'"
+    ).run(now, leaseUntil, jobId);
+    if (Number(result.changes) !== 1) {
+      throw new Error("Only a running job can renew its lease.");
+    }
+    this.audit(jobId, "job_heartbeat", { leaseUntil });
+    return this.getJob(jobId)!;
+  }
+
+  recoverExpiredJobs(): string[] {
+    const now = new Date().toISOString();
+    this.db.exec("BEGIN IMMEDIATE;");
+    try {
+      const rows = this.db.prepare(
+        "SELECT id FROM agent_jobs WHERE status='running' AND lease_until IS NOT NULL AND lease_until<=?"
+      ).all(now) as Array<Record<string, unknown>>;
+      const ids = rows.map(row => String(row.id));
+      for (const id of ids) {
+        this.db.prepare(
+          "UPDATE agent_jobs SET status='queued',updated_at=?,lease_until=NULL WHERE id=? AND status='running'"
+        ).run(now, id);
+        this.audit(id, "job_recovered_after_lease_expiry", {});
+      }
+      this.db.exec("COMMIT;");
+      return ids;
+    } catch (error) {
+      this.db.exec("ROLLBACK;");
+      throw error;
+    }
   }
 
   completeJob(jobId: string): AgentJob {
@@ -349,7 +396,7 @@ export class AgentJobStore {
   ): AgentJob {
     const now = new Date().toISOString();
     const result = this.db.prepare(
-      "UPDATE agent_jobs SET status=?,updated_at=?,error=? WHERE id=? AND status='running'"
+      "UPDATE agent_jobs SET status=?,updated_at=?,error=?,lease_until=NULL WHERE id=? AND status='running'"
     ).run(status, now, error, jobId);
     if (Number(result.changes) !== 1) {
       throw new Error("Only a running job can be completed or failed.");
@@ -363,7 +410,7 @@ export class AgentJobStore {
   cancelJob(jobId: string): AgentJob {
     const now = new Date().toISOString();
     const result = this.db.prepare(
-      "UPDATE agent_jobs SET status='cancelled',updated_at=? WHERE id=? AND status IN ('queued','awaiting_approval')"
+      "UPDATE agent_jobs SET status='cancelled',updated_at=?,lease_until=NULL WHERE id=? AND status IN ('queued','awaiting_approval')"
     ).run(now, jobId);
     if (Number(result.changes) !== 1) {
       throw new Error("Only queued or approval-waiting jobs can be cancelled.");
