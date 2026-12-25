@@ -1,19 +1,31 @@
 # registration-repeat-check
 
-Second registration workflow verification tool.
+Detects repeated tool names in a proposed registration list.
 
 ## Input
 
-Document the input schema.
+- `names`: Array of up to 500 tool names.
+- Names must use lowercase letters, numbers, and single hyphens.
+- Additional input properties are not accepted.
 
 ## Output
 
-Document the output schema.
+- `total_names`: Number of supplied names.
+- `unique_names`: Number of distinct names.
+- `duplicate_count`: Number of names appearing more than once.
+- `has_duplicates`: Whether any duplicates were found.
+- `duplicate_names`: Sorted list of duplicate names and occurrence counts.
 
 ## Security
 
-Document permissions, restrictions and execution limits.
+- Read-only operation.
+- Does not access or modify registry files.
+- Does not register or unregister tools.
+- Does not execute supplied names.
+- Maximum input size: 500 names.
 
 ## Tests
 
-Add regression tests before registration.
+Run:
+
+`npx vitest run tests/registration-repeat-check.test.ts`
