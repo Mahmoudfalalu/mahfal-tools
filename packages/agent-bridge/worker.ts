@@ -121,7 +121,12 @@ export class AgentBridgeWorker {
 
   private async runLoop(): Promise<void> {
     while (!this.stopping) {
-      const processed = await this.runOnce();
+      let processed = false;
+      try {
+        processed = await this.runOnce();
+      } catch {
+        // A transient SQLite or filesystem error must not permanently stop polling.
+      }
       if (!processed && !this.stopping) {
         await new Promise(resolve => setTimeout(resolve, this.pollIntervalMs));
       }
