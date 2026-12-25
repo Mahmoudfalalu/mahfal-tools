@@ -52,6 +52,18 @@ function processIsAlive(pid: number): boolean {
   }
 }
 
+function isAgentBridgeProcess(pid: number): boolean {
+  if (!processIsAlive(pid)) return false;
+  try {
+    const command = readFileSync(`/proc/${pid}/cmdline`, "utf8").replace(/\\0/g, " ");
+    return command.includes("packages/agent-bridge/cli.ts") ||
+      command.includes("agent-bridge/cli.js");
+  } catch {
+    // On platforms without /proc, do not signal a PID we cannot identify.
+    return false;
+  }
+}
+
 export function getAgentBridgeStatus(): {
   running: boolean;
   pid: number | null;
@@ -61,7 +73,7 @@ export function getAgentBridgeStatus(): {
   const lockPath = getWorkerLockPath();
   const lock = readLock(lockPath);
   if (!lock) return { running: false, pid: null, lockPath, stale: false };
-  const running = processIsAlive(lock.pid);
+  const running = isAgentBridgeProcess(lock.pid);
   return {
     running,
     pid: running ? lock.pid : null,
@@ -74,7 +86,7 @@ export function requestAgentBridgeStop(): boolean {
   const lockPath = getWorkerLockPath();
   const lock = readLock(lockPath);
   if (!lock) return false;
-  if (!processIsAlive(lock.pid)) {
+  if (!isAgentBridgeProcess(lock.pid)) {
     unlinkSync(lockPath);
     return false;
   }
@@ -108,7 +120,7 @@ function acquireLock(path: string): WorkerLock {
   }
 
   const existing = readLock(path);
-  if (existing && processIsAlive(existing.pid)) {
+  if (existing && isAgentBridgeProcess(existing.pid)) {
     throw new Error(`Agent Bridge worker is already running (PID ${existing.pid}).`);
   }
   if (!existing) throw new Error("Worker lock changed while starting; retry.");
