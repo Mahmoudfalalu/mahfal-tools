@@ -168,6 +168,13 @@ export class AgentJobStore {
         created_at TEXT NOT NULL
       );
     `);
+
+    // Upgrade databases created by an earlier bridge revision.
+    const columns = this.db.prepare("PRAGMA table_info(agent_jobs)")
+      .all() as Array<Record<string, unknown>>;
+    if (!columns.some(column => column.name === "lease_until")) {
+      this.db.exec("ALTER TABLE agent_jobs ADD COLUMN lease_until TEXT;");
+    }
   }
 
   private audit(jobId: string | null, event: string, details: object): void {
