@@ -55,7 +55,7 @@ function processIsAlive(pid: number): boolean {
 function isAgentBridgeProcess(pid: number): boolean {
   if (!processIsAlive(pid)) return false;
   try {
-    const command = readFileSync(`/proc/${pid}/cmdline`, "utf8").replace(/\\0/g, " ");
+    const command = readFileSync(`/proc/${pid}/cmdline`, "utf8").replace(/\0/g, " ");
     return command.includes("packages/agent-bridge/cli.ts") ||
       command.includes("agent-bridge/cli.js");
   } catch {
