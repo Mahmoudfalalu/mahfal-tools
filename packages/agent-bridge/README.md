@@ -17,7 +17,7 @@ By default, the queue database is stored at:
 
 Override the location with `MAHFAL_AGENT_DB`. The module creates the parent directory with owner-only permissions and applies mode `0600` to the database file. SQLite foreign keys and WAL mode are enabled.
 
-The queue uses renewable worker leases (default 60 seconds, configurable from 5 seconds to 1 hour). A worker can heartbeat its lease; expired running jobs can be safely returned to the queue after a process crash. Existing queue databases are upgraded with the lease column when opened.\n\nThe database contains:\n- `agent_jobs`: durable job state and JSON payload.
+The queue uses renewable worker leases (default 60 seconds, configurable from 5 seconds to 1 hour). A worker can heartbeat its lease; expired running jobs can be safely returned to the queue after a process crash. Existing queue databases are upgraded with the lease and result columns when opened.\n\nThe database contains:\n- `agent_jobs`: durable job state, JSON payload, and bounded JSON result.
 - `agent_approvals`: approval requests and decisions.
 - `agent_audit`: append-only lifecycle events.
 
@@ -51,7 +51,7 @@ This module records approval decisions only. It does not perform any of these op
 - `build`: runs the fixed `npm run build` script.
 - `diagnose`: lists permitted workspace entries and reads Git status.
 
-The dispatcher accepts only exact payload shapes. It never reads a command or executable name from a job payload and never invokes a shell. Test/build jobs are restricted to the `mahfal-tools` workspace. The dispatcher itself does not poll the queue or run continuously; a separately supervised worker loop will be added after this module is verified.
+The dispatcher accepts only exact payload shapes. It never reads a command or executable name from a job payload and never invokes a shell. Test/build jobs are restricted to the `mahfal-tools` workspace. The dispatcher itself does not poll the queue. `worker.ts` supplies a single-process polling loop that claims jobs, renews leases while operations run, persists bounded results, and marks nonzero test/build exits or dispatch exceptions as failed. It recovers expired leases and keeps polling after transient store errors. Call `start()` to run and `stop()` for graceful shutdown. The worker does not add unrestricted shell access or perform protected Git/deployment actions.
 
 ## Important safety note
 
