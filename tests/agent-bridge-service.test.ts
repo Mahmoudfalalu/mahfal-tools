@@ -41,6 +41,19 @@ describe("Agent Bridge service controls", () => {
     expect(readFileSync(path, "utf8")).toContain("test-token");
   });
 
+  it("does not signal an unrelated process whose PID was reused", () => {
+    directory = mkdtempSync(join(tmpdir(), "mahfal-agent-service-"));
+    process.env.MAHFAL_AGENT_PID = join(directory, "worker.pid");
+    const path = getWorkerLockPath();
+    writeFileSync(path, JSON.stringify({
+      pid: process.pid, token: "reused-pid", startedAt: new Date().toISOString()
+    }));
+    expect(getAgentBridgeStatus()).toMatchObject({
+      running: false, pid: null, stale: true
+    });
+    expect(requestAgentBridgeStop()).toBe(false);
+  });
+
   it("refuses to interpret a malformed lock as a stopped worker", () => {
     directory = mkdtempSync(join(tmpdir(), "mahfal-agent-service-"));
     process.env.MAHFAL_AGENT_PID = join(directory, "worker.pid");
