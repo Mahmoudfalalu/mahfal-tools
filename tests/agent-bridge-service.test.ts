@@ -1,4 +1,4 @@
-import { mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
@@ -31,7 +31,7 @@ describe("Agent Bridge service controls", () => {
     process.env.MAHFAL_AGENT_PID = join(directory, "worker.pid");
     const path = getWorkerLockPath();
     const stalePid = 2_000_000_000;
-    require("node:fs").writeFileSync(path, JSON.stringify({
+    writeFileSync(path, JSON.stringify({
       pid: stalePid, token: "test-token", startedAt: new Date().toISOString()
     }));
     expect(getAgentBridgeStatus()).toMatchObject({
