@@ -4,6 +4,7 @@ import { timingSafeEqual } from "node:crypto";
 import { getTool, listTools } from "../../../packages/core/registry.js";
 import { runTool } from "../../../packages/core/runner.js";
 import { ToolError } from "../../../packages/core/types.js";
+import { createLogShare, readLogShare } from "../../../packages/core/log-sharing.js";
 
 export const app = express();
 
@@ -22,7 +23,7 @@ app.use(cors({
     return callback(null, false);
   },
   methods: ["GET", "POST", "OPTIONS"],
-  allowedHeaders: ["Authorization", "Content-Type"],
+  allowedHeaders: ["Authorization", "Content-Type", "X-File-Name"],
   maxAge: 600
 }));
 
@@ -72,6 +73,63 @@ function requireApiToken(
 
   next();
 }
+
+// Upload text logs using the normal API bearer token. The returned random
+// capability URL expires after 24 hours and is intentionally read-only.
+app.post(
+  "/api/log-shares",
+  requireApiToken,
+  express.raw({ type: ["text/plain", "application/octet-stream"], limit: "5mb" }),
+  async (req, res) => {
+    if (!Buffer.isBuffer(req.body)) {
+      return res.status(415).json({
+        error: { code: "UNSUPPORTED_MEDIA_TYPE", message: "Upload a text log as text/plain or application/octet-stream." }
+      });
+    }
+
+    try {
+      const share = await createLogShare(
+        req.body,
+        req.get("x-file-name") ?? "circleci-pipeline.log"
+      );
+      return res.status(201).json({
+        share_id: share.id,
+        download_path: "/shared-logs/" + share.id,
+        expires_at: share.expiresAt,
+        max_bytes: 5 * 1024 * 1024
+      });
+    } catch (error) {
+      const e = error instanceof ToolError
+        ? error
+        : new ToolError("LOG_SHARE_FAILED", "Could not create the temporary log share.", 500);
+      return res.status(e.statusCode).json({
+        error: { code: e.code, message: e.message }
+      });
+    }
+  }
+);
+
+// Anyone holding the unguessable share ID can read the log until expiry.
+// No directory listing, write, delete, or arbitrary path access is exposed.
+app.get("/shared-logs/:id", async (req, res) => {
+  try {
+    const share = await readLogShare(req.params.id);
+    if (!share) {
+      return res.status(404).json({
+        error: { code: "LOG_SHARE_NOT_FOUND", message: "This log share is missing or has expired." }
+      });
+    }
+
+    res.setHeader("Cache-Control", "no-store, max-age=0");
+    res.setHeader("X-Content-Type-Options", "nosniff");
+    res.setHeader("Content-Disposition", 'attachment; filename="circleci-log.txt"');
+    return res.type("text/plain; charset=utf-8").send(share.content);
+  } catch {
+    return res.status(500).json({
+      error: { code: "LOG_SHARE_READ_FAILED", message: "Could not read this log share." }
+    });
+  }
+});
 
 app.get("/api/tools", requireApiToken, (_req, res) => {
   res.json({ tools: listTools() });
