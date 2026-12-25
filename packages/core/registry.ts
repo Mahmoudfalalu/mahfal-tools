@@ -15,6 +15,8 @@ import gitStatusManifest from "../../tools/developer/git-status/manifest.json" w
 import {handleGitStatus} from "../../tools/developer/git-status/handler.js";
 import circleCiManifest from "../../tools/ci/circleci-inspector/manifest.json" with {type:"json"};
 import {handleCircleCiInspector} from "../../tools/ci/circleci-inspector/handler.js";
+import diagnosticsManifest from "../../tools/ci/circleci-diagnostics/manifest.json" with {type:"json"};
+import {handleCircleCiDiagnostics} from "../../tools/ci/circleci-diagnostics/handler.js";
 const tools:Record<string,ToolDefinition>={"json-cleaner":{manifest:manifest as ToolManifest,handler:handleJsonCleaner},
 "dns-lookup": {
   manifest: dnsManifest as ToolManifest,
@@ -39,6 +41,10 @@ const tools:Record<string,ToolDefinition>={"json-cleaner":{manifest:manifest as 
 "circleci-inspector": {
   manifest: circleCiManifest as ToolManifest,
   handler: handleCircleCiInspector
+},
+"circleci-diagnostics": {
+  manifest: diagnosticsManifest as ToolManifest,
+  handler: handleCircleCiDiagnostics
 }
 };
 
