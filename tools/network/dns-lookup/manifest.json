@@ -1,0 +1,39 @@
+{
+  "name": "dns-lookup",
+  "version": "1.0.0",
+  "description": "Look up common DNS records for a domain, including A, AAAA, MX, NS, TXT, CNAME, and SOA.",
+  "category": "network",
+  "mode": "sync",
+  "timeout_ms": 10000,
+  "input_schema": {
+    "type": "object",
+    "properties": {
+      "domain": {
+        "type": "string",
+        "minLength": 1,
+        "maxLength": 253
+      },
+      "records": {
+        "type": "array",
+        "items": {
+          "type": "string",
+          "enum": ["A", "AAAA", "MX", "NS", "TXT", "CNAME", "SOA"]
+        },
+        "uniqueItems": true,
+        "default": ["A", "AAAA", "MX", "NS", "TXT"]
+      }
+    },
+    "required": ["domain"],
+    "additionalProperties": false
+  },
+  "output_schema": {
+    "type": "object",
+    "properties": {
+      "domain": { "type": "string" },
+      "records": { "type": "object" },
+      "errors": { "type": "object" }
+    },
+    "required": ["domain", "records", "errors"],
+    "additionalProperties": false
+  }
+}

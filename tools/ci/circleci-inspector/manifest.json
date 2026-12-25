@@ -1,0 +1,82 @@
+{
+  "name": "circleci-inspector",
+  "version": "1.0.0",
+  "description": "Read-only CircleCI pipeline, workflow, job, test-result and artifact metadata inspector.",
+  "category": "developer",
+  "mode": "sync",
+  "timeout_ms": 20000,
+  "input_schema": {
+    "type": "object",
+    "properties": {
+      "operation": {
+        "type": "string",
+        "enum": [
+          "list_pipelines",
+          "get_pipeline",
+          "list_pipeline_workflows",
+          "list_workflow_jobs",
+          "get_job",
+          "get_tests",
+          "list_artifacts",
+          "get_artifact"
+        ]
+      },
+      "project_slug": {
+        "type": "string",
+        "minLength": 5,
+        "maxLength": 256
+      },
+      "pipeline_id": {
+        "type": "string",
+        "minLength": 1,
+        "maxLength": 256
+      },
+      "workflow_id": {
+        "type": "string",
+        "minLength": 1,
+        "maxLength": 256
+      },
+      "job_id": {
+        "type": "string",
+        "minLength": 1,
+        "maxLength": 256
+      },
+      "job_number": {
+        "type": "integer",
+        "minimum": 1
+      },
+      "page_token": {
+        "type": "string",
+        "maxLength": 2048
+      },
+      "artifact_url": {
+        "type": "string",
+        "maxLength": 2048
+      }
+    },
+    "required": [
+      "operation"
+    ],
+    "additionalProperties": false
+  },
+  "output_schema": {
+    "type": "object",
+    "properties": {
+      "operation": {
+        "type": "string"
+      },
+      "project_slug": {
+        "type": "string"
+      },
+      "data": {
+        "type": "object",
+        "additionalProperties": true
+      }
+    },
+    "required": [
+      "operation",
+      "data"
+    ],
+    "additionalProperties": false
+  }
+}

@@ -1,0 +1,35 @@
+{
+  "name": "file-read",
+  "version": "1.0.0",
+  "description": "Safely read approved text files from permitted MAHFAL development workspaces.",
+  "category": "developer",
+  "mode": "sync",
+  "timeout_ms": 5000,
+  "input_schema": {
+    "type": "object",
+    "properties": {
+      "workspace": {
+        "type": "string",
+        "enum": ["mahfal-tools", "mahfal-ai"]
+      },
+      "file_path": {
+        "type": "string",
+        "minLength": 1,
+        "maxLength": 512
+      }
+    },
+    "required": ["workspace", "file_path"],
+    "additionalProperties": false
+  },
+  "output_schema": {
+    "type": "object",
+    "properties": {
+      "workspace": {"type": "string"},
+      "file_path": {"type": "string"},
+      "bytes": {"type": "number"},
+      "content": {"type": "string"}
+    },
+    "required": ["workspace", "file_path", "bytes", "content"],
+    "additionalProperties": false
+  }
+}

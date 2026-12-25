@@ -1,0 +1,35 @@
+{
+  "name": "hash-generator",
+  "version": "1.0.0",
+  "description": "Generate SHA-256, SHA-512, SHA-1 and MD5 hashes from text.",
+  "category": "security",
+  "mode": "sync",
+  "timeout_ms": 5000,
+  "input_schema": {
+    "type": "object",
+    "properties": {
+      "data": {
+        "type": "string",
+        "minLength": 1,
+        "maxLength": 1000000
+      },
+      "algorithm": {
+        "type": "string",
+        "enum": ["sha256", "sha512", "sha1", "md5"],
+        "default": "sha256"
+      }
+    },
+    "required": ["data"],
+    "additionalProperties": false
+  },
+  "output_schema": {
+    "type": "object",
+    "properties": {
+      "algorithm": {"type": "string"},
+      "hash": {"type": "string"},
+      "bytes": {"type": "number"}
+    },
+    "required": ["algorithm", "hash", "bytes"],
+    "additionalProperties": false
+  }
+}

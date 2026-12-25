@@ -1,4 +1,4 @@
-import Ajv,{type ValidateFunction} from "ajv";
+import {Ajv,type ValidateFunction} from "ajv";
 import type {ToolManifest} from "./types.js";
 import {ToolError} from "./types.js";
 const ajv=new Ajv({allErrors:true,strict:false});

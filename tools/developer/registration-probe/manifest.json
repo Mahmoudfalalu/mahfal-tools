@@ -1,0 +1,20 @@
+{
+  "name": "registration-probe",
+  "version": "1.0.0",
+  "description": "Temporary registration workflow test tool.",
+  "category": "developer",
+  "mode": "sync",
+  "timeout_ms": 5000,
+  "input_schema": {
+    "type": "object",
+    "properties": {},
+    "required": [],
+    "additionalProperties": false
+  },
+  "output_schema": {
+    "type": "object",
+    "properties": {},
+    "required": [],
+    "additionalProperties": false
+  }
+}
