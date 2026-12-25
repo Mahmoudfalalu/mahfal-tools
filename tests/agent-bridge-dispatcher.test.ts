@@ -61,7 +61,8 @@ describe("Agent Bridge dispatcher validation", () => {
       createdAt: new Date().toISOString(),
       updatedAt: new Date().toISOString(),
       leaseUntil: null,
-      error: null
+      error: null,
+      result: null
     } as AgentJob;
     await expect(dispatchAgentJob(job)).rejects.toThrow(
       "Test suite must be all or agent-bridge."
