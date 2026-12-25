@@ -40,7 +40,7 @@ export class PocketAgentRelayClient {
   private async request<T>(
     path: string,
     method: "GET" | "POST",
-    body?: Record<string, unknown>
+    body?: object
   ): Promise<T> {
     const response = await this.fetcher(`${this.endpoint}${path}`, {
       method,
