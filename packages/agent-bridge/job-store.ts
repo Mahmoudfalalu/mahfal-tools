@@ -244,20 +244,20 @@ export class AgentJobStore {
   ): AgentApproval {
     if (!APPROVAL_ACTIONS.has(action)) throw new Error("Unsupported approval action.");
     const encoded = encodeObject(details, 8 * 1024);
-    const job = this.getJob(jobId);
-    if (!job || !["queued", "running"].includes(job.status)) {
-      throw new Error("Job cannot request approval in its current state.");
-    }
-
-    const pending = this.db.prepare(
-      "SELECT id FROM agent_approvals WHERE job_id=? AND status='pending' LIMIT 1"
-    ).get(jobId);
-    if (pending) throw new Error("This job already has a pending approval.");
-
     const id = randomUUID();
     const now = new Date().toISOString();
+
     this.db.exec("BEGIN IMMEDIATE;");
     try {
+      const job = this.getJob(jobId);
+      if (!job || !["queued", "running"].includes(job.status)) {
+        throw new Error("Job cannot request approval in its current state.");
+      }
+      const pending = this.db.prepare(
+        "SELECT id FROM agent_approvals WHERE job_id=? AND status='pending' LIMIT 1"
+      ).get(jobId);
+      if (pending) throw new Error("This job already has a pending approval.");
+
       this.db.prepare(`
         INSERT INTO agent_approvals
           (id,job_id,action,details,status,requested_at,decided_at,actor)
