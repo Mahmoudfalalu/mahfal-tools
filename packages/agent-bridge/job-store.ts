@@ -264,14 +264,16 @@ export class AgentJobStore {
 
     this.db.exec("BEGIN IMMEDIATE;");
     try {
-      const job = this.getJob(jobId);
-      if (!job || !["queued", "running"].includes(job.status)) {
-        throw new Error("Job cannot request approval in its current state.");
-      }
+      // Prefer the specific duplicate-approval error when the job is already paused.
       const pending = this.db.prepare(
         "SELECT id FROM agent_approvals WHERE job_id=? AND status='pending' LIMIT 1"
       ).get(jobId);
       if (pending) throw new Error("This job already has a pending approval.");
+
+      const job = this.getJob(jobId);
+      if (!job || !["queued", "running"].includes(job.status)) {
+        throw new Error("Job cannot request approval in its current state.");
+      }
 
       this.db.prepare(`
         INSERT INTO agent_approvals
