@@ -28,6 +28,7 @@ describe("circleci-inspector",()=>{
     const [url,init]=fetchMock.mock.calls[0] as unknown as [URL,RequestInit];
     expect(String(url)).toBe("https://circleci.com/api/v2/project/gh/acme/mobile-app/42/tests");
     expect(init.method).toBe("GET");
+    expect(init.redirect).toBe("error");
     expect(new Headers(init.headers).get("Authorization")).toBe("Bearer test-secret");
     expect(JSON.stringify(result)).not.toContain("test-secret");
     expect(result.result).toMatchObject({operation:"get_tests",project_slug:"gh/acme/mobile-app"});
@@ -97,4 +98,57 @@ describe("circleci-inspector",()=>{
     await expect(runTool(tool,{operation:"list_pipelines",project_slug:"gh/acme/mobile-app"}))
       .rejects.toThrow("CircleCI rejected the API token");
   });
+
+  it("accepts a response exactly at the 5 MB limit",async()=>{
+    vi.stubEnv("CIRCLECI_API_TOKEN","test-secret");
+
+    const limit=5*1024*1024;
+    const prefix='{"padding":"';
+    const suffix='"}';
+    const body=prefix+"x".repeat(limit-prefix.length-suffix.length)+suffix;
+
+    expect(Buffer.byteLength(body,"utf8")).toBe(limit);
+
+    const fetchMock=vi.fn(async()=>new Response(body,{
+      status:200,
+      headers:{"content-type":"application/json"}
+    }));
+    vi.stubGlobal("fetch",fetchMock);
+
+    const result=await runTool(tool,{
+      operation:"list_pipelines",
+      project_slug:"gh/acme/mobile-app"
+    });
+
+    expect(result.result).toMatchObject({
+      operation:"list_pipelines",
+      project_slug:"gh/acme/mobile-app"
+    });
+  });
+
+  it("rejects oversized API streams and cancels the stream",async()=>{
+    vi.stubEnv("CIRCLECI_API_TOKEN","test-secret");
+
+    const cancelMock=vi.fn();
+    const stream=new ReadableStream<Uint8Array>({
+      start(controller){
+        controller.enqueue(new Uint8Array(5*1024*1024+1));
+      },
+      cancel:cancelMock
+    });
+
+    const fetchMock=vi.fn(async()=>new Response(stream,{
+      status:200,
+      headers:{"content-type":"application/json"}
+    }));
+    vi.stubGlobal("fetch",fetchMock);
+
+    await expect(runTool(tool,{
+      operation:"list_pipelines",
+      project_slug:"gh/acme/mobile-app"
+    })).rejects.toThrow("exceeded the 5 MB safety limit");
+
+    expect(cancelMock).toHaveBeenCalled();
+  });
+
 });

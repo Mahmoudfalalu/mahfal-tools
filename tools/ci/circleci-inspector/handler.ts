@@ -25,6 +25,38 @@ const BASE_URL = "https://circleci.com/api/v2";
 const MAX_RESPONSE_BYTES = 5 * 1024 * 1024;
 const MAX_ARTIFACT_BYTES = 2 * 1024 * 1024;
 
+async function readLimitedResponse(response: Response): Promise<string> {
+  const reader = response.body?.getReader();
+  if (!reader) return "";
+
+  const chunks: Buffer[] = [];
+  let totalBytes = 0;
+
+  try {
+    while (true) {
+      const part = await reader.read();
+      if (part.done) break;
+
+      totalBytes += part.value.byteLength;
+
+      if (totalBytes > MAX_RESPONSE_BYTES) {
+        await reader.cancel().catch(() => undefined);
+        throw new ToolError(
+          "CIRCLECI_RESPONSE_TOO_LARGE",
+          "CircleCI response exceeded the 5 MB safety limit.",
+          502
+        );
+      }
+
+      chunks.push(Buffer.from(part.value));
+    }
+  } finally {
+    reader.releaseLock();
+  }
+
+  return Buffer.concat(chunks, totalBytes).toString("utf8");
+}
+
 function projectPath(slug: string): string {
   const parts = slug.split("/");
   if (parts.length !== 3 || !["gh", "bb", "github", "bitbucket", "circleci"].includes(parts[0]) ||
@@ -158,6 +190,7 @@ export async function handleCircleCiInspector(rawInput: unknown): Promise<Record
         Accept: "application/json",
         "Content-Type": "application/json"
       },
+      redirect: "error",
       signal: AbortSignal.timeout(15_000)
     });
   } catch {
@@ -178,10 +211,7 @@ export async function handleCircleCiInspector(rawInput: unknown): Promise<Record
     throw new ToolError("CIRCLECI_API_ERROR", message, status, {status: response.status});
   }
 
-  const body = await response.text();
-  if (Buffer.byteLength(body, "utf8") > MAX_RESPONSE_BYTES) {
-    throw new ToolError("CIRCLECI_RESPONSE_TOO_LARGE", "CircleCI response exceeded the 5 MB safety limit.", 502);
-  }
+  const body = await readLimitedResponse(response);
 
   let data: unknown;
   try {
