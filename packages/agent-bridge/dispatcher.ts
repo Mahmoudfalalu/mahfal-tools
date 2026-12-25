@@ -1,0 +1,290 @@
+import { randomUUID, createHash } from "node:crypto";
+import {
+  closeSync,
+  existsSync,
+  fsyncSync,
+  linkSync,
+  lstatSync,
+  openSync,
+  renameSync,
+  unlinkSync,
+  writeFileSync,
+  constants
+} from "node:fs";
+import { isAbsolute, relative, resolve, sep } from "node:path";
+import { execFile } from "node:child_process";
+import { promisify } from "node:util";
+
+import type { AgentJob, AgentWorkspace } from "./job-store.js";
+import { getWorkspaceRoot } from "../core/workspaces.js";
+import { handleFileRead } from "../../tools/developer/file-read/handler.js";
+import { handleGitStatus } from "../../tools/developer/git-status/handler.js";
+import { handleWorkspaceList } from "../../tools/developer/workspace-list/handler.js";
+
+const execFileAsync = promisify(execFile);
+const MAX_FILE_BYTES = 128 * 1024;
+const MAX_OUTPUT_CHARS = 32 * 1024;
+const COMMAND_TIMEOUT_MS = 120_000;
+const MAX_BUFFER = 512 * 1024;
+
+const BLOCKED_NAMES = new Set([
+  ".git", ".env", ".ssh", ".gnupg", "node_modules", "__pycache__",
+  "venv", ".venv", "secrets", "credentials", "backups", "models",
+  "data", "logs"
+]);
+const ALLOWED_EXTENSIONS = new Set([
+  ".ts", ".tsx", ".js", ".jsx", ".mjs", ".cjs", ".json", ".md",
+  ".txt", ".py", ".html", ".css", ".yml", ".yaml", ".toml", ".sh",
+  ".sql", ".xml", ".svg", ".gitignore", ".example"
+]);
+
+export interface EditPayload {
+  file_path: string;
+  content: string;
+  mode: "create" | "replace";
+}
+
+export function validateEditPayload(value: unknown): EditPayload {
+  if (!value || typeof value !== "object" || Array.isArray(value)) {
+    throw new Error("Edit payload must be an object.");
+  }
+  const input = value as Record<string, unknown>;
+  if (
+    Object.keys(input).sort().join(",") !== "content,file_path,mode" ||
+    typeof input.file_path !== "string" ||
+    typeof input.content !== "string" ||
+    (input.mode !== "create" && input.mode !== "replace")
+  ) {
+    throw new Error("Edit payload requires only file_path, content, and mode.");
+  }
+  if (
+    !input.file_path.trim() ||
+    input.file_path.length > 512 ||
+    input.content.includes("\0") ||
+    Buffer.byteLength(input.content, "utf8") > MAX_FILE_BYTES
+  ) {
+    throw new Error("Edit path or content is invalid or exceeds 128 KB.");
+  }
+  return input as EditPayload;
+}
+
+function resolveWriteTarget(workspace: AgentWorkspace, filePath: string) {
+  if (
+    !filePath.trim() ||
+    filePath.includes("\\") ||
+    isAbsolute(filePath)
+  ) {
+    throw new Error("Invalid relative file path.");
+  }
+  const parts = filePath.split("/");
+  if (parts.some(part =>
+    !part || part === "." || part === ".." || part.startsWith(".") ||
+    BLOCKED_NAMES.has(part.toLowerCase())
+  )) {
+    throw new Error("Access to this path is restricted.");
+  }
+
+  const root = getWorkspaceRoot(workspace);
+  const target = resolve(root, ...parts);
+  const rel = relative(root, target);
+  if (!rel || rel === ".." || rel.startsWith(`..${sep}`) || isAbsolute(rel)) {
+    throw new Error("Path is outside the permitted workspace.");
+  }
+
+  let parent = root;
+  for (const part of parts.slice(0, -1)) {
+    parent = resolve(parent, part);
+    const info = lstatSync(parent);
+    if (info.isSymbolicLink() || !info.isDirectory()) {
+      throw new Error("Parent path must be a real directory.");
+    }
+  }
+
+  const filename = parts[parts.length - 1];
+  const extension = filename.includes(".")
+    ? `.${filename.split(".").pop()!.toLowerCase()}`
+    : "";
+  if (!ALLOWED_EXTENSIONS.has(extension)) {
+    throw new Error("This file extension is not permitted.");
+  }
+
+  let existing: ReturnType<typeof lstatSync> | null = null;
+  try {
+    existing = lstatSync(target);
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error;
+  }
+  if (existing && (existing.isSymbolicLink() || !existing.isFile())) {
+    throw new Error("Only regular files can be edited.");
+  }
+  return { target, parent: resolve(target, ".."), existing };
+}
+
+function writeWorkspaceFile(
+  workspace: AgentWorkspace,
+  payload: EditPayload
+) {
+  const { target, parent, existing } = resolveWriteTarget(workspace, payload.file_path);
+  if (payload.mode === "create" && existing) {
+    throw new Error("File already exists; create mode will not overwrite it.");
+  }
+  if (payload.mode === "replace" && !existing) {
+    throw new Error("File does not exist; replace mode will not create it.");
+  }
+
+  const temporary = resolve(parent, `.mahfal-agent-${randomUUID()}.tmp`);
+  const fd = openSync(
+    temporary,
+    constants.O_WRONLY | constants.O_CREAT | constants.O_EXCL | constants.O_NOFOLLOW,
+    0o600
+  );
+  try {
+    writeFileSync(fd, payload.content, { encoding: "utf8" });
+    fsyncSync(fd);
+  } finally {
+    closeSync(fd);
+  }
+
+  try {
+    if (payload.mode === "create") {
+      // link() is atomic and fails if another file already occupies the target.
+      linkSync(temporary, target);
+      unlinkSync(temporary);
+    } else {
+      const current = lstatSync(target);
+      if (
+        !existing ||
+        current.isSymbolicLink() ||
+        !current.isFile() ||
+        current.dev !== existing.dev ||
+        current.ino !== existing.ino
+      ) {
+        throw new Error("Target file changed during secure editing.");
+      }
+      // rename replaces the directory entry; it never follows a target symlink.
+      renameSync(temporary, target);
+    }
+  } catch (error) {
+    try { unlinkSync(temporary); } catch { /* already moved or removed */ }
+    throw error;
+  }
+
+  return {
+    workspace,
+    file_path: payload.file_path,
+    mode: payload.mode,
+    bytes: Buffer.byteLength(payload.content, "utf8"),
+    sha256: createHash("sha256").update(payload.content, "utf8").digest("hex")
+  };
+}
+
+function exactObject(value: unknown, keys: string[]) {
+  if (!value || typeof value !== "object" || Array.isArray(value)) {
+    throw new Error("Job payload must be an object.");
+  }
+  const actual = Object.keys(value as object).sort();
+  const expected = [...keys].sort();
+  if (actual.join(",") !== expected.join(",")) {
+    throw new Error(`Payload must contain exactly: ${expected.join(", ")}.`);
+  }
+}
+
+async function runNpm(
+  workspace: AgentWorkspace,
+  args: string[]
+) {
+  if (workspace !== "mahfal-tools") {
+    throw new Error("Tests and builds are only permitted in the mahfal-tools workspace.");
+  }
+  const cwd = getWorkspaceRoot(workspace);
+  const env = {
+    PATH: process.env.PATH ?? "",
+    HOME: process.env.HOME ?? "",
+    LANG: "C",
+    LC_ALL: "C",
+    CI: "1",
+    GIT_TERMINAL_PROMPT: "0"
+  };
+  try {
+    const result = await execFileAsync("npm", args, {
+      cwd,
+      env,
+      timeout: COMMAND_TIMEOUT_MS,
+      maxBuffer: MAX_BUFFER,
+      encoding: "utf8"
+    });
+    return {
+      exit_code: 0,
+      stdout: result.stdout.slice(0, MAX_OUTPUT_CHARS),
+      stderr: result.stderr.slice(0, MAX_OUTPUT_CHARS)
+    };
+  } catch (error) {
+    const failure = error as NodeJS.ErrnoException & {
+      code?: number | string;
+      stdout?: string;
+      stderr?: string;
+    };
+    return {
+      exit_code: typeof failure.code === "number" ? failure.code : 1,
+      stdout: String(failure.stdout ?? "").slice(0, MAX_OUTPUT_CHARS),
+      stderr: String(failure.stderr ?? failure.message ?? "Command failed.")
+        .slice(0, MAX_OUTPUT_CHARS)
+    };
+  }
+}
+
+/**
+ * Executes only fixed, reviewed operations. Job payloads are never interpreted
+ * as executable commands or passed to a shell.
+ */
+export async function dispatchAgentJob(job: AgentJob) {
+  if (job.status !== "running") {
+    throw new Error("Only a claimed running job can be dispatched.");
+  }
+
+  switch (job.kind) {
+    case "inspect": {
+      exactObject(job.payload, ["file_path"]);
+      if (typeof job.payload.file_path !== "string") {
+        throw new Error("Inspect requires a file_path string.");
+      }
+      return handleFileRead({
+        workspace: job.workspace,
+        file_path: job.payload.file_path
+      });
+    }
+
+    case "edit": {
+      const payload = validateEditPayload(job.payload);
+      return writeWorkspaceFile(job.workspace, payload);
+    }
+
+    case "test": {
+      exactObject(job.payload, ["suite"]);
+      if (job.payload.suite !== "all" && job.payload.suite !== "agent-bridge") {
+        throw new Error("Test suite must be all or agent-bridge.");
+      }
+      const args = job.payload.suite === "all"
+        ? ["test"]
+        : ["test", "--", "tests/agent-job-store.test.ts"];
+      return runNpm(job.workspace, args);
+    }
+
+    case "build": {
+      exactObject(job.payload, []);
+      return runNpm(job.workspace, ["run", "build"]);
+    }
+
+    case "diagnose": {
+      exactObject(job.payload, []);
+      const [workspace, git] = await Promise.all([
+        Promise.resolve(handleWorkspaceList({ workspace: job.workspace })),
+        handleGitStatus({ workspace: job.workspace })
+      ]);
+      return { workspace, git };
+    }
+
+    default:
+      throw new Error("Unsupported agent job kind.");
+  }
+}
