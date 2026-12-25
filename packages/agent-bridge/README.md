@@ -41,6 +41,18 @@ The supported approval action identifiers are:
 
 This module records approval decisions only. It does not perform any of these operations, execute shell commands, edit files, or start a worker. A future executor must explicitly check the recorded approval for the exact job and action before performing a protected operation.
 
+
+## Fixed-operation dispatcher
+
+`dispatcher.ts` provides the reviewed execution boundary for claimed jobs:
+- `inspect`: reads one permitted text file using the existing secure file-read handler.
+- `edit`: creates or replaces one permitted text file, with path checks, symlink rejection, a 128 KiB limit, and atomic file replacement.
+- `test`: runs either the complete test suite or the fixed Agent Bridge test file.
+- `build`: runs the fixed `npm run build` script.
+- `diagnose`: lists permitted workspace entries and reads Git status.
+
+The dispatcher accepts only exact payload shapes. It never reads a command or executable name from a job payload and never invokes a shell. Test/build jobs are restricted to the `mahfal-tools` workspace. The dispatcher itself does not poll the queue or run continuously; a separately supervised worker loop will be added after this module is verified.
+
 ## Important safety note
 
 The job payload is data, not a shell command. Do not pass it to `exec`, `spawn`, or an unrestricted command runner. The future worker must use fixed operation handlers, validate each payload, and apply workspace path restrictions before file access.
