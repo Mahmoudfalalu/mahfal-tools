@@ -96,7 +96,7 @@ function convertObject(schema: JsonSchema): ZodTypeAny {
   } else if (schema.additionalProperties === true) {
     result = result.passthrough();
   } else if (Object.keys(properties).length === 0) {
-    result = z.record(z.unknown());
+    result = z.record(z.string(), z.unknown());
   }
 
   return result;
