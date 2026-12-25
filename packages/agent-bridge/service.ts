@@ -2,14 +2,14 @@ import { randomUUID } from "node:crypto";
 import {
   closeSync,
   existsSync,
-  fstatSync,
+  mkdirSync,
   openSync,
   readFileSync,
   unlinkSync,
   writeFileSync
 } from "node:fs";
 import { homedir } from "node:os";
-import { resolve } from "node:path";
+import { dirname, resolve } from "node:path";
 import { AgentJobStore } from "./job-store.js";
 import { AgentBridgeWorker } from "./worker.js";
 
@@ -95,7 +95,6 @@ function acquireLock(path: string): WorkerLock {
     const fd = openSync(path, "wx", 0o600);
     try {
       writeFileSync(fd, JSON.stringify(lock), "utf8");
-      fstatSync(fd);
     } finally {
       closeSync(fd);
     }
@@ -131,8 +130,18 @@ function acquireLock(path: string): WorkerLock {
  */
 export async function runAgentBridgeService(): Promise<void> {
   const lockPath = getWorkerLockPath();
+  mkdirSync(dirname(lockPath), { recursive: true, mode: 0o700 });
   const lock = acquireLock(lockPath);
-  const store = new AgentJobStore();
+  let store: AgentJobStore;
+  try {
+    store = new AgentJobStore();
+  } catch (error) {
+    try {
+      const current = readLock(lockPath);
+      if (current?.token === lock.token) unlinkSync(lockPath);
+    } catch { /* Preserve an unexpected lock file for manual inspection. */ }
+    throw error;
+  }
   const worker = new AgentBridgeWorker(store);
   let stopping = false;
 
