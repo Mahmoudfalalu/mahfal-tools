@@ -65,7 +65,7 @@ export function validateEditPayload(value: unknown): EditPayload {
   ) {
     throw new Error("Edit path or content is invalid or exceeds 128 KB.");
   }
-  return input as EditPayload;
+  return input as unknown as EditPayload;
 }
 
 function resolveWriteTarget(workspace: AgentWorkspace, filePath: string) {
