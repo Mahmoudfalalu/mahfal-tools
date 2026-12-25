@@ -51,7 +51,7 @@ function requireApiToken(
     });
   }
 
-  const match = /^Bearer\\s+([^\\s]+)$/i.exec(
+  const match = /^Bearer\s+([^\s]+)$/i.exec(
     req.get("authorization") ?? ""
   );
 
