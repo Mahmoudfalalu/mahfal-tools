@@ -45,7 +45,7 @@ describe("Agent Bridge service controls", () => {
     directory = mkdtempSync(join(tmpdir(), "mahfal-agent-service-"));
     process.env.MAHFAL_AGENT_PID = join(directory, "worker.pid");
     const path = getWorkerLockPath();
-    require("node:fs").writeFileSync(path, "not-json");
+    writeFileSync(path, "not-json");
     expect(() => getAgentBridgeStatus()).toThrow("Worker lock file is unreadable");
   });
 });
