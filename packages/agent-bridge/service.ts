@@ -87,7 +87,7 @@ export function requestAgentBridgeStop(): boolean {
   const lock = readLock(lockPath);
   if (!lock) return false;
   if (!isAgentBridgeProcess(lock.pid)) {
-    unlinkSync(lockPath);
+    // Keep stale locks for explicit inspection; never mutate them from stop.
     return false;
   }
   if (lock.pid === process.pid) {
