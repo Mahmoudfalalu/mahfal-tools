@@ -365,8 +365,8 @@ export class AgentJobStore {
     return this.getJob(jobId)!;
   }
 
-  recoverExpiredJobs(): string[] {
-    const now = new Date().toISOString();
+  recoverExpiredJobs(at = new Date()): string[] {
+    const now = at.toISOString();
     this.db.exec("BEGIN IMMEDIATE;");
     try {
       const rows = this.db.prepare(
