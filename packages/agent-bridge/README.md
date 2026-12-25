@@ -17,7 +17,9 @@ By default, the queue database is stored at:
 
 Override the location with `MAHFAL_AGENT_DB`. The module creates the parent directory with owner-only permissions and applies mode `0600` to the database file. SQLite foreign keys and WAL mode are enabled.
 
-The queue uses renewable worker leases (default 60 seconds, configurable from 5 seconds to 1 hour). A worker can heartbeat its lease; expired running jobs can be safely returned to the queue after a process crash. Existing queue databases are upgraded with the lease and result columns when opened.\n\nThe database contains:\n- `agent_jobs`: durable job state, JSON payload, and bounded JSON result.
+The queue uses renewable worker leases (default 60 seconds, configurable from 5 seconds to 1 hour). A worker can heartbeat its lease; expired running jobs can be safely returned to the queue after a process crash. Existing queue databases are upgraded with the lease and result columns when opened.
+
+The database contains:\n- `agent_jobs`: durable job state, JSON payload, and bounded JSON result.
 - `agent_approvals`: approval requests and decisions.
 - `agent_audit`: append-only lifecycle events.
 
