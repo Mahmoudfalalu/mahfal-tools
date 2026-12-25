@@ -53,6 +53,22 @@ This module records approval decisions only. It does not perform any of these op
 
 The dispatcher accepts only exact payload shapes. It never reads a command or executable name from a job payload and never invokes a shell. Test/build jobs are restricted to the `mahfal-tools` workspace. The dispatcher itself does not poll the queue. `worker.ts` supplies a single-process polling loop that claims jobs, renews leases while operations run, persists bounded results, and marks nonzero test/build exits or dispatch exceptions as failed. It recovers expired leases and keeps polling after transient store errors. Call `start()` to run and `stop()` for graceful shutdown. The worker does not add unrestricted shell access or perform protected Git/deployment actions.
 
+## Foreground service controls
+
+The service wrapper runs in the foreground and is compatible with a supervisor such as Termux:runit. It does not daemonize, open a network listener, or configure Android boot startup.
+
+Run commands from the repository root:
+
+```bash
+npm run agent:bridge -- run
+npm run agent:bridge -- status
+npm run agent:bridge -- stop
+```
+
+`run` (also accepted as `start`) is the foreground process. `stop` sends SIGTERM; the worker finishes its current fixed operation before exiting. `status` reports the PID recorded in the private lock file. A stale lock is reported for inspection; starting a new worker safely replaces a lock whose PID is no longer alive. The lock defaults to `~/.mahfal-tools/agent-bridge.worker.pid`; override it with `MAHFAL_AGENT_PID`. The database path remains configurable with `MAHFAL_AGENT_DB`.
+
+For runit, the service's `run` script should execute `npm run agent:bridge -- run` in the repository directory. Do not start a second copy manually while runit is supervising it. Android boot integration will be documented separately after local service verification.
+
 ## Important safety note
 
 The job payload is data, not a shell command. Do not pass it to `exec`, `spawn`, or an unrestricted command runner. The future worker must use fixed operation handlers, validate each payload, and apply workspace path restrictions before file access.
