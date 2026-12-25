@@ -14,7 +14,7 @@
     "web:build": "vite build",
     "dev:mcp:http": "node --env-file=.env --import tsx apps/mcp/http/index.ts",
     "agent:bridge": "node --import tsx packages/agent-bridge/cli.ts",
-    "agent:bridge:remote": "node --import tsx packages/agent-bridge/remote-cli.ts"
+    "agent:bridge:remote": "node --env-file=$HOME/.config/mahfal-tools/agent-relay.env --import tsx packages/agent-bridge/remote-cli.ts"
   },
   "dependencies": {
     "@modelcontextprotocol/sdk": "^1.12.1",
