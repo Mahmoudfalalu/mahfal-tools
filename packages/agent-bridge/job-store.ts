@@ -38,6 +38,7 @@ export interface AgentJob {
   updatedAt: string;
   leaseUntil: string | null;
   error: string | null;
+  result: Record<string, unknown> | null;
 }
 
 export interface AgentApproval {
@@ -96,7 +97,10 @@ function asJob(row: Record<string, unknown> | undefined): AgentJob | null {
     createdAt: String(row.created_at),
     updatedAt: String(row.updated_at),
     leaseUntil: row.lease_until === null ? null : String(row.lease_until),
-    error: row.error === null ? null : String(row.error)
+    error: row.error === null ? null : String(row.error),
+    result: row.result_json === null || row.result_json === undefined
+      ? null
+      : JSON.parse(String(row.result_json)) as Record<string, unknown>
   };
 }
 
@@ -144,7 +148,8 @@ export class AgentJobStore {
         created_at TEXT NOT NULL,
         updated_at TEXT NOT NULL,
         lease_until TEXT,
-        error TEXT
+        error TEXT,
+        result_json TEXT
       );
       CREATE INDEX IF NOT EXISTS idx_agent_jobs_status_created
         ON agent_jobs(status, created_at);
@@ -174,6 +179,9 @@ export class AgentJobStore {
       .all() as Array<Record<string, unknown>>;
     if (!columns.some(column => column.name === "lease_until")) {
       this.db.exec("ALTER TABLE agent_jobs ADD COLUMN lease_until TEXT;");
+    }
+    if (!columns.some(column => column.name === "result_json")) {
+      this.db.exec("ALTER TABLE agent_jobs ADD COLUMN result_json TEXT;");
     }
   }
 
@@ -389,24 +397,30 @@ export class AgentJobStore {
     }
   }
 
-  completeJob(jobId: string): AgentJob {
-    return this.finishJob(jobId, "completed", null);
+  completeJob(jobId: string, result: Record<string, unknown> = {}): AgentJob {
+    return this.finishJob(jobId, "completed", null, result);
   }
 
-  failJob(jobId: string, message: string): AgentJob {
+  failJob(
+    jobId: string,
+    message: string,
+    result: Record<string, unknown> = {}
+  ): AgentJob {
     if (!message.trim()) throw new Error("A failure message is required.");
-    return this.finishJob(jobId, "failed", message.slice(0, 1000));
+    return this.finishJob(jobId, "failed", message.slice(0, 1000), result);
   }
 
   private finishJob(
     jobId: string,
     status: "completed" | "failed",
-    error: string | null
+    error: string | null,
+    resultData: Record<string, unknown>
   ): AgentJob {
+    const encodedResult = encodeObject(resultData, 64 * 1024);
     const now = new Date().toISOString();
     const result = this.db.prepare(
-      "UPDATE agent_jobs SET status=?,updated_at=?,error=?,lease_until=NULL WHERE id=? AND status='running'"
-    ).run(status, now, error, jobId);
+      "UPDATE agent_jobs SET status=?,updated_at=?,error=?,result_json=?,lease_until=NULL WHERE id=? AND status='running'"
+    ).run(status, now, error, encodedResult, jobId);
     if (Number(result.changes) !== 1) {
       throw new Error("Only a running job can be completed or failed.");
     }
