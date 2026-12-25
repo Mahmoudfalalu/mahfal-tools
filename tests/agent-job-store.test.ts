@@ -51,6 +51,40 @@ describe("AgentJobStore", () => {
     expect(store.claimNextJob()?.kind).toBe("build");
   });
 
+  it("assigns and renews a worker lease", () => {
+    const job = store.enqueueJob({
+      kind: "test",
+      workspace: "mahfal-tools",
+      payload: {}
+    });
+    const claimed = store.claimNextJob(30_000)!;
+    expect(claimed.id).toBe(job.id);
+    expect(claimed.leaseUntil).toBeTruthy();
+
+    const renewed = store.heartbeatJob(job.id, 60_000);
+    expect(renewed.leaseUntil).toBeTruthy();
+    expect(new Date(renewed.leaseUntil!).getTime())
+      .toBeGreaterThan(new Date(claimed.leaseUntil!).getTime());
+  });
+
+  it("requeues jobs whose worker lease has expired", () => {
+    const job = store.enqueueJob({
+      kind: "diagnose",
+      workspace: "mahfal-tools",
+      payload: {}
+    });
+    store.claimNextJob(5_000);
+
+    const recovered = store.recoverExpiredJobs(
+      new Date(Date.now() + 6_000)
+    );
+    expect(recovered).toContain(job.id);
+    expect(store.getJob(job.id)?.status).toBe("queued");
+    expect(store.getJob(job.id)?.leaseUntil).toBeNull();
+    expect(store.listAudit(job.id).map(entry => entry.event))
+      .toContain("job_recovered_after_lease_expiry");
+  });
+
   it("returns null when the queue is empty", () => {
     expect(store.claimNextJob()).toBeNull();
   });
