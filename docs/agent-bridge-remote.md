@@ -34,6 +34,7 @@ The local SQLite Agent Bridge remains independent and unchanged. The remote work
 - The worker reuses the existing fixed dispatcher. Payloads are never treated as shell commands.
 - Leases prevent a stale worker from completing a job after its lease expires.
 - Payloads and results are limited to 64 KiB; approval details to 8 KiB.
+- Best-effort per-function-instance rate limits: 60 requests/minute for PocketAgent and 180 requests/minute for the worker. These are abuse controls, not a globally coordinated quota.
 - Destructive actions remain approval-gated. A pending approval pauses the job until PocketAgent approves or rejects it.
 
 ## Edge Function
@@ -84,3 +85,16 @@ Use `PocketAgentRelayClient` from `packages/agent-bridge/pocketagent-client.ts`.
 ## Free-tier operating policy
 
 This implementation uses the existing Supabase Free project. It does not create paid compute, storage, or hosting resources. Free-tier quotas still apply; if a quota or service limit is reached, stop relay activity and review usage rather than upgrading automatically.
+
+## Termux background service
+
+Create a private environment file at `$HOME/.config/mahfal-tools/agent-relay.env` with the three worker variables above. Set its permissions to `0600`.
+
+For an initial manual test:
+
+```sh
+cd "$HOME/mahfal-tools"
+node --env-file="$HOME/.config/mahfal-tools/agent-relay.env" --import tsx packages/agent-bridge/remote-cli.ts
+```
+
+After confirming it polls successfully, create a separate Termux:runit service named `mahfal-agent-bridge-remote`. Its `run` script should load the same env file with Node's `--env-file` option and execute `packages/agent-bridge/remote-cli.ts`. Keep it separate from the existing local `mahfal-agent-bridge` service so either queue can be restarted independently. Do not place bearer tokens in the service script or in Git.
