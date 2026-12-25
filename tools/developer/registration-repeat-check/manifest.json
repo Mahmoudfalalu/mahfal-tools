@@ -1,20 +1,52 @@
 {
   "name": "registration-repeat-check",
-  "version": "1.0.0",
-  "description": "Second registration workflow verification tool.",
+  "version": "1.1.0",
+  "description": "Detect duplicate tool names in a proposed registration list.",
   "category": "developer",
   "mode": "sync",
   "timeout_ms": 5000,
   "input_schema": {
     "type": "object",
-    "properties": {},
-    "required": [],
+    "properties": {
+      "names": {
+        "type": "array",
+        "description": "Tool names to inspect for duplicates.",
+        "items": {
+          "type": "string"
+        },
+        "maxItems": 500
+      }
+    },
+    "required": ["names"],
     "additionalProperties": false
   },
   "output_schema": {
     "type": "object",
-    "properties": {},
-    "required": [],
+    "properties": {
+      "total_names": { "type": "integer" },
+      "unique_names": { "type": "integer" },
+      "duplicate_count": { "type": "integer" },
+      "has_duplicates": { "type": "boolean" },
+      "duplicate_names": {
+        "type": "array",
+        "items": {
+          "type": "object",
+          "properties": {
+            "name": { "type": "string" },
+            "occurrences": { "type": "integer" }
+          },
+          "required": ["name", "occurrences"],
+          "additionalProperties": false
+        }
+      }
+    },
+    "required": [
+      "total_names",
+      "unique_names",
+      "duplicate_count",
+      "has_duplicates",
+      "duplicate_names"
+    ],
     "additionalProperties": false
   }
 }
