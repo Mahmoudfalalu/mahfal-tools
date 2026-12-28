@@ -1,0 +1,47 @@
+{
+  "name": "git-status",
+  "version": "1.0.0",
+  "description": "Inspect Git repository status in approved MAHFAL development workspaces without modifying repository data.",
+  "category": "developer",
+  "mode": "sync",
+  "timeout_ms": 8000,
+  "input_schema": {
+    "type": "object",
+    "properties": {
+      "workspace": {
+        "type": "string",
+        "enum": ["mahfal-tools", "mahfal-ai"]
+      }
+    },
+    "required": ["workspace"],
+    "additionalProperties": false
+  },
+  "output_schema": {
+    "type": "object",
+    "properties": {
+      "workspace": {"type": "string"},
+      "is_git_repository": {"type": "boolean"},
+      "branch": {"type": ["string", "null"]},
+      "is_clean": {"type": ["boolean", "null"]},
+      "modified": {"type": "array", "items": {"type": "string"}},
+      "added": {"type": "array", "items": {"type": "string"}},
+      "deleted": {"type": "array", "items": {"type": "string"}},
+      "untracked": {"type": "array", "items": {"type": "string"}},
+      "renamed": {"type": "array", "items": {"type": "string"}},
+      "truncated": {"type": "boolean"}
+    },
+    "required": [
+      "workspace",
+      "is_git_repository",
+      "branch",
+      "is_clean",
+      "modified",
+      "added",
+      "deleted",
+      "untracked",
+      "renamed",
+      "truncated"
+    ],
+    "additionalProperties": false
+  }
+}
