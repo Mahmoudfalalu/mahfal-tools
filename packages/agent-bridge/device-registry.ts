@@ -6,7 +6,7 @@ import {
 } from "node:crypto";
 import {
   chmodSync,
-   lstatSync,
+  lstatSync,
   mkdirSync,
   realpathSync
 } from "node:fs";
