@@ -118,6 +118,15 @@ describe("DeviceRegistry", () => {
     })).toThrow("Workspace root must be a real directory, not a symbolic link.");
   });
 
+  it("rejects filesystem and home-directory roots", () => {
+    const paired = pair();
+    expect(() => registry.registerWorkspace({
+      deviceId: paired.device.id,
+      name: "filesystem",
+      rootPath: "/"
+    })).toThrow("Workspace root is too broad; register a project directory instead.");
+  });
+
   it("enforces per-agent workspace scopes", () => {
     const paired = pair();
     const workspace = registry.registerWorkspace({
@@ -173,6 +182,29 @@ describe("DeviceRegistry", () => {
     expect(registry.authorizeAgent(
       "pocketagent", workspace.id, "read"
     )).toBe(false);
+  });
+
+  it("revokes a workspace and prevents new grants", () => {
+    const paired = pair();
+    const workspace = registry.registerWorkspace({
+      deviceId: paired.device.id,
+      name: "project",
+      rootPath: workspaceRoot
+    });
+    registry.grantAgentAccess({
+      agentId: "pocketagent",
+      workspaceId: workspace.id,
+      scopes: ["read"]
+    });
+    expect(registry.revokeWorkspace(workspace.id).status).toBe("revoked");
+    expect(registry.authorizeAgent(
+      "pocketagent", workspace.id, "read"
+    )).toBe(false);
+    expect(() => registry.grantAgentAccess({
+      agentId: "pocketagent",
+      workspaceId: workspace.id,
+      scopes: ["read"]
+    })).toThrow("Workspace is missing or revoked.");
   });
 
   it("rejects invalid workspace names and empty scopes", () => {

@@ -11,7 +11,7 @@ import {
   realpathSync
 } from "node:fs";
 import { homedir } from "node:os";
-import { dirname, isAbsolute, resolve } from "node:path";
+import { dirname, isAbsolute, relative, resolve, sep, parse } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 
 export type DeviceStatus = "active" | "revoked";
@@ -291,6 +291,16 @@ export class DeviceRegistry {
       throw new Error("Workspace root must be a real directory, not a symbolic link.");
     }
     const canonicalRoot = realpathSync(root);
+    const home = realpathSync(homedir());
+    const relativeHome = relative(canonicalRoot, home);
+    const containsHome = relativeHome === "" ||
+      (relativeHome !== ".." &&
+        !relativeHome.startsWith(`..${sep}`) &&
+        !isAbsolute(relativeHome));
+    if (canonicalRoot === parse(canonicalRoot).root || containsHome) {
+      throw new Error("Workspace root is too broad; register a project directory instead.");
+    }
+
     const device = this.getDevice(input.deviceId);
     if (!device || device.status !== "active") {
       throw new Error("An active paired device is required.");
@@ -318,6 +328,20 @@ export class DeviceRegistry {
       "SELECT * FROM bridge_workspaces WHERE device_id=? ORDER BY created_at ASC"
     ).all(deviceId) as Record<string, unknown>[];
     return rows.map(row => asWorkspace(row)!);
+  }
+
+  revokeWorkspace(workspaceId: string): WorkspaceRecord {
+    const now = new Date().toISOString();
+    const result = this.db.prepare(
+      "UPDATE bridge_workspaces SET status='revoked',updated_at=? WHERE id=? AND status='active'"
+    ).run(now, workspaceId);
+    if (Number(result.changes) !== 1) {
+      throw new Error("Workspace does not exist or is already revoked.");
+    }
+    this.db.prepare(
+      "UPDATE bridge_agent_grants SET revoked_at=? WHERE workspace_id=? AND revoked_at IS NULL"
+    ).run(now, workspaceId);
+    return this.getWorkspace(workspaceId)!;
   }
 
   grantAgentAccess(input: {
