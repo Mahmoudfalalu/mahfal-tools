@@ -6,6 +6,7 @@ import {
 } from "node:crypto";
 import {
   chmodSync,
+  existsSync,
   lstatSync,
   mkdirSync,
   realpathSync
@@ -102,6 +103,13 @@ export class DeviceRegistry {
   )) {
     const path = resolve(databasePath);
     mkdirSync(dirname(path), { recursive: true, mode: 0o700 });
+    if (existsSync(path)) {
+      const info = lstatSync(path);
+      if (info.isSymbolicLink() || !info.isFile()) {
+        throw new Error("Database path must be a regular file, not a symbolic link.");
+      }
+      chmodSync(path, 0o600);
+    }
     this.db = new DatabaseSync(path);
     chmodSync(path, 0o600);
     this.db.exec("PRAGMA foreign_keys = ON;");
@@ -155,6 +163,26 @@ export class DeviceRegistry {
     `);
   }
 
+  private transaction<T>(operation: () => T): T {
+    this.db.exec("BEGIN IMMEDIATE;");
+    let transactionOpen = true;
+    try {
+      const result = operation();
+      this.db.exec("COMMIT;");
+      transactionOpen = false;
+      return result;
+    } catch (error) {
+      if (transactionOpen) {
+        try {
+          this.db.exec("ROLLBACK;");
+        } catch {
+          // Preserve the original operation/commit error.
+        }
+      }
+      throw error;
+    }
+  }
+
   createPairingRequest(input: {
     deviceName: string;
     platform: string;
@@ -183,8 +211,7 @@ export class DeviceRegistry {
   pairDevice(code: string): { device: DeviceRecord; deviceToken: string } {
     const suppliedCode = validText(code, "pairing code", 128);
     const codeHash = digest(suppliedCode);
-    this.db.exec("BEGIN IMMEDIATE;");
-    try {
+    return this.transaction(() => {
       const row = this.db.prepare(
         "SELECT * FROM bridge_pairing_codes WHERE code_hash=? AND consumed_at IS NULL"
       ).get(codeHash) as Record<string, unknown> | undefined;
@@ -212,15 +239,11 @@ export class DeviceRegistry {
       if (Number(consumed.changes) !== 1) {
         throw new Error("Pairing code has already been consumed.");
       }
-      this.db.exec("COMMIT;");
       return {
         device: this.getDevice(deviceId)!,
         deviceToken
       };
-    } catch (error) {
-      this.db.exec("ROLLBACK;");
-      throw error;
-    }
+    });
   }
 
   getDevice(deviceId: string): DeviceRecord | null {
@@ -239,38 +262,45 @@ export class DeviceRegistry {
 
   authenticateDevice(deviceId: string, deviceToken: string): DeviceRecord {
     const token = validText(deviceToken, "device token", 256);
-    const row = this.db.prepare(
-      "SELECT token_hash FROM bridge_devices WHERE id=? AND status='active'"
-    ).get(deviceId) as Record<string, unknown> | undefined;
-    if (!row) throw new Error("Device is unknown or revoked.");
+    return this.transaction(() => {
+      const row = this.db.prepare(
+        "SELECT token_hash FROM bridge_devices WHERE id=? AND status='active'"
+      ).get(deviceId) as Record<string, unknown> | undefined;
+      if (!row) throw new Error("Device is unknown or revoked.");
 
-    const expected = Buffer.from(String(row.token_hash), "hex");
-    const actual = Buffer.from(digest(token), "hex");
-    if (expected.length !== actual.length || !timingSafeEqual(expected, actual)) {
-      throw new Error("Device authentication failed.");
-    }
+      const expected = Buffer.from(String(row.token_hash), "hex");
+      const actual = Buffer.from(digest(token), "hex");
+      if (expected.length !== actual.length || !timingSafeEqual(expected, actual)) {
+        throw new Error("Device authentication failed.");
+      }
 
-    this.db.prepare(
-      "UPDATE bridge_devices SET last_seen_at=? WHERE id=? AND status='active'"
-    ).run(new Date().toISOString(), deviceId);
-    return this.getDevice(deviceId)!;
+      const updated = this.db.prepare(
+        "UPDATE bridge_devices SET last_seen_at=? WHERE id=? AND status='active'"
+      ).run(new Date().toISOString(), deviceId);
+      if (Number(updated.changes) !== 1) {
+        throw new Error("Device is unknown or revoked.");
+      }
+      return this.getDevice(deviceId)!;
+    });
   }
 
   revokeDevice(deviceId: string): DeviceRecord {
-    const now = new Date().toISOString();
-    const result = this.db.prepare(
-      "UPDATE bridge_devices SET status='revoked',revoked_at=? WHERE id=? AND status='active'"
-    ).run(now, deviceId);
-    if (Number(result.changes) !== 1) {
-      throw new Error("Device does not exist or is already revoked.");
-    }
-    this.db.prepare(
-      "UPDATE bridge_workspaces SET status='revoked',updated_at=? WHERE device_id=? AND status='active'"
-    ).run(now, deviceId);
-    this.db.prepare(
-      "UPDATE bridge_agent_grants SET revoked_at=? WHERE workspace_id IN (SELECT id FROM bridge_workspaces WHERE device_id=?) AND revoked_at IS NULL"
-    ).run(now, deviceId);
-    return this.getDevice(deviceId)!;
+    return this.transaction(() => {
+      const now = new Date().toISOString();
+      const result = this.db.prepare(
+        "UPDATE bridge_devices SET status='revoked',revoked_at=? WHERE id=? AND status='active'"
+      ).run(now, deviceId);
+      if (Number(result.changes) !== 1) {
+        throw new Error("Device does not exist or is already revoked.");
+      }
+      this.db.prepare(
+        "UPDATE bridge_workspaces SET status='revoked',updated_at=? WHERE device_id=? AND status='active'"
+      ).run(now, deviceId);
+      this.db.prepare(
+        "UPDATE bridge_agent_grants SET revoked_at=? WHERE workspace_id IN (SELECT id FROM bridge_workspaces WHERE device_id=?) AND revoked_at IS NULL"
+      ).run(now, deviceId);
+      return this.getDevice(deviceId)!;
+    });
   }
 
   registerWorkspace(input: {
@@ -301,19 +331,21 @@ export class DeviceRegistry {
       throw new Error("Workspace root is too broad; register a project directory instead.");
     }
 
-    const device = this.getDevice(input.deviceId);
-    if (!device || device.status !== "active") {
-      throw new Error("An active paired device is required.");
-    }
+    return this.transaction(() => {
+      const device = this.getDevice(input.deviceId);
+      if (!device || device.status !== "active") {
+        throw new Error("An active paired device is required.");
+      }
 
-    const id = randomUUID();
-    const now = new Date().toISOString();
-    this.db.prepare(`
-      INSERT INTO bridge_workspaces
-        (id,device_id,name,root_path,status,created_at,updated_at)
-      VALUES(?,?,?,?, 'active', ?,?)
-    `).run(id, input.deviceId, name, canonicalRoot, now, now);
-    return this.getWorkspace(id)!;
+      const id = randomUUID();
+      const now = new Date().toISOString();
+      this.db.prepare(`
+        INSERT INTO bridge_workspaces
+          (id,device_id,name,root_path,status,created_at,updated_at)
+        VALUES(?,?,?,?, 'active', ?,?)
+      `).run(id, input.deviceId, name, canonicalRoot, now, now);
+      return this.getWorkspace(id)!;
+    });
   }
 
   getWorkspace(workspaceId: string): WorkspaceRecord | null {
@@ -331,17 +363,19 @@ export class DeviceRegistry {
   }
 
   revokeWorkspace(workspaceId: string): WorkspaceRecord {
-    const now = new Date().toISOString();
-    const result = this.db.prepare(
-      "UPDATE bridge_workspaces SET status='revoked',updated_at=? WHERE id=? AND status='active'"
-    ).run(now, workspaceId);
-    if (Number(result.changes) !== 1) {
-      throw new Error("Workspace does not exist or is already revoked.");
-    }
-    this.db.prepare(
-      "UPDATE bridge_agent_grants SET revoked_at=? WHERE workspace_id=? AND revoked_at IS NULL"
-    ).run(now, workspaceId);
-    return this.getWorkspace(workspaceId)!;
+    return this.transaction(() => {
+      const now = new Date().toISOString();
+      const result = this.db.prepare(
+        "UPDATE bridge_workspaces SET status='revoked',updated_at=? WHERE id=? AND status='active'"
+      ).run(now, workspaceId);
+      if (Number(result.changes) !== 1) {
+        throw new Error("Workspace does not exist or is already revoked.");
+      }
+      this.db.prepare(
+        "UPDATE bridge_agent_grants SET revoked_at=? WHERE workspace_id=? AND revoked_at IS NULL"
+      ).run(now, workspaceId);
+      return this.getWorkspace(workspaceId)!;
+    });
   }
 
   grantAgentAccess(input: {
@@ -349,7 +383,8 @@ export class DeviceRegistry {
     workspaceId: string;
     scopes: WorkspaceScope[];
   }): string {
-    const agentId = validText(input.agentId, "agent identifier", 120);
+    return this.transaction(() => {
+      const agentId = validText(input.agentId, "agent identifier", 120);
     if (!/^[a-zA-Z0-9][a-zA-Z0-9._:-]*$/.test(agentId)) {
       throw new Error("Invalid agent identifier.");
     }
@@ -386,7 +421,8 @@ export class DeviceRegistry {
         (id,agent_id,workspace_id,scopes_json,created_at,revoked_at)
       VALUES(?,?,?,?,?,NULL)
     `).run(id, agentId, input.workspaceId, JSON.stringify(scopes), now);
-    return id;
+      return id;
+    });
   }
 
   revokeAgentAccess(agentId: string, workspaceId: string): void {
