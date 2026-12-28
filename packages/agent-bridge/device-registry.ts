@@ -6,8 +6,7 @@ import {
 } from "node:crypto";
 import {
   chmodSync,
-  existsSync,
-  lstatSync,
+   lstatSync,
   mkdirSync,
   realpathSync
 } from "node:fs";
@@ -103,12 +102,14 @@ export class DeviceRegistry {
   )) {
     const path = resolve(databasePath);
     mkdirSync(dirname(path), { recursive: true, mode: 0o700 });
-    if (existsSync(path)) {
+    try {
       const info = lstatSync(path);
       if (info.isSymbolicLink() || !info.isFile()) {
         throw new Error("Database path must be a regular file, not a symbolic link.");
       }
       chmodSync(path, 0o600);
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error;
     }
     this.db = new DatabaseSync(path);
     chmodSync(path, 0o600);
@@ -385,42 +386,42 @@ export class DeviceRegistry {
   }): string {
     return this.transaction(() => {
       const agentId = validText(input.agentId, "agent identifier", 120);
-    if (!/^[a-zA-Z0-9][a-zA-Z0-9._:-]*$/.test(agentId)) {
-      throw new Error("Invalid agent identifier.");
-    }
-    if (!Array.isArray(input.scopes) || input.scopes.length === 0) {
-      throw new Error("At least one workspace scope is required.");
-    }
-    const scopes = [...new Set(input.scopes)];
-    if (scopes.some(scope => !SCOPES.has(scope))) {
-      throw new Error("Unsupported workspace scope.");
-    }
-    const workspace = this.getWorkspace(input.workspaceId);
-    if (!workspace || workspace.status !== "active") {
-      throw new Error("Workspace is missing or revoked.");
-    }
-    const device = this.getDevice(workspace.deviceId);
-    if (!device || device.status !== "active") {
-      throw new Error("Workspace device is missing or revoked.");
-    }
+      if (!/^[a-zA-Z0-9][a-zA-Z0-9._:-]*$/.test(agentId)) {
+        throw new Error("Invalid agent identifier.");
+      }
+      if (!Array.isArray(input.scopes) || input.scopes.length === 0) {
+        throw new Error("At least one workspace scope is required.");
+      }
+      const scopes = [...new Set(input.scopes)];
+      if (scopes.some(scope => !SCOPES.has(scope))) {
+        throw new Error("Unsupported workspace scope.");
+      }
+      const workspace = this.getWorkspace(input.workspaceId);
+      if (!workspace || workspace.status !== "active") {
+        throw new Error("Workspace is missing or revoked.");
+      }
+      const device = this.getDevice(workspace.deviceId);
+      if (!device || device.status !== "active") {
+        throw new Error("Workspace device is missing or revoked.");
+      }
 
-    const existing = this.db.prepare(
-      "SELECT id FROM bridge_agent_grants WHERE agent_id=? AND workspace_id=?"
-    ).get(agentId, input.workspaceId) as Record<string, unknown> | undefined;
-    const now = new Date().toISOString();
-    if (existing) {
-      const id = String(existing.id);
-      this.db.prepare(
-        "UPDATE bridge_agent_grants SET scopes_json=?,created_at=?,revoked_at=NULL WHERE id=?"
-      ).run(JSON.stringify(scopes), now, id);
-      return id;
-    }
-    const id = randomUUID();
-    this.db.prepare(`
-      INSERT INTO bridge_agent_grants
-        (id,agent_id,workspace_id,scopes_json,created_at,revoked_at)
-      VALUES(?,?,?,?,?,NULL)
-    `).run(id, agentId, input.workspaceId, JSON.stringify(scopes), now);
+      const existing = this.db.prepare(
+        "SELECT id FROM bridge_agent_grants WHERE agent_id=? AND workspace_id=?"
+      ).get(agentId, input.workspaceId) as Record<string, unknown> | undefined;
+      const now = new Date().toISOString();
+      if (existing) {
+        const id = String(existing.id);
+        this.db.prepare(
+          "UPDATE bridge_agent_grants SET scopes_json=?,created_at=?,revoked_at=NULL WHERE id=?"
+        ).run(JSON.stringify(scopes), now, id);
+        return id;
+      }
+      const id = randomUUID();
+      this.db.prepare(`
+        INSERT INTO bridge_agent_grants
+          (id,agent_id,workspace_id,scopes_json,created_at,revoked_at)
+        VALUES(?,?,?,?,?,NULL)
+      `).run(id, agentId, input.workspaceId, JSON.stringify(scopes), now);
       return id;
     });
   }
