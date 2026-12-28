@@ -8,12 +8,13 @@ This change introduces the first reusable identity and authorization layer for M
 - Pairing codes are stored as SHA-256 hashes and expire after a bounded interval.
 - Pairing creates a device identity and a random bearer token. Only the token hash is stored; the plaintext token is returned once.
 - Device authentication checks the token hash with a constant-time comparison and updates `last_seen_at`.
-- Device revocation disables authentication and revokes its registered workspaces and agent grants.
+- Device revocation disables authentication and revokes its registered workspaces and agent grants in one SQLite transaction.
+- Pairing, authentication state updates, workspace registration/revocation, and agent grant creation use immediate transactions to avoid partial state changes.
 - Workspaces are registered against an active device, with absolute directory roots canonicalized through `realpath`.
 - Agents receive explicit per-workspace scopes: `read`, `write`, `test`, `build`, and `diagnose`.
 - Grants can be revoked independently. Device/workspace revocation makes authorization checks fail.
 
-The registry shares the existing private SQLite database path configured by `MAHFAL_AGENT_DB`. Existing job, approval, and audit tables are not modified.
+The registry shares the existing SQLite database path configured by `MAHFAL_AGENT_DB`. The database file is restricted to owner read/write permissions (0600), and an existing database symlink or non-file path is rejected. The default state directory is created with owner-only permissions (0700); when overriding `MAHFAL_AGENT_DB`, keep its parent directory private as well. Existing job, approval, and audit tables are not modified.
 
 ## Security boundaries
 
