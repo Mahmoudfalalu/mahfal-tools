@@ -1,6 +1,6 @@
 import { createHash } from "node:crypto";
-import { mkdtempSync, mkdirSync, rmSync, symlinkSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { mkdtempSync, mkdirSync, rmSync, statSync, symlinkSync } from "node:fs";
+import { homedir, tmpdir } from "node:os";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
@@ -32,6 +32,15 @@ describe("DeviceRegistry", () => {
     });
     return registry.pairDevice(request.code);
   }
+
+  it("keeps the database private and rejects database symlinks", () => {
+    expect(statSync(databasePath).mode & 0o777).toBe(0o600);
+    const link = join(directory, "database-link.sqlite");
+    symlinkSync(join(directory, "missing.sqlite"), link);
+    expect(() => new DeviceRegistry(link)).toThrow(
+      "Database path must be a regular file, not a symbolic link."
+    );
+  });
 
   it("pairs a device with a one-time code", () => {
     const request = registry.createPairingRequest({
@@ -124,6 +133,11 @@ describe("DeviceRegistry", () => {
       deviceId: paired.device.id,
       name: "filesystem",
       rootPath: "/"
+    })).toThrow("Workspace root is too broad; register a project directory instead.");
+    expect(() => registry.registerWorkspace({
+      deviceId: paired.device.id,
+      name: "home",
+      rootPath: homedir()
     })).toThrow("Workspace root is too broad; register a project directory instead.");
   });
 
