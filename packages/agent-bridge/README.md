@@ -86,7 +86,7 @@ Do not commit the env file or put credentials in job payloads, logs, or diagnost
 npm run agent:bridge:remote
 ```
 
-The remote worker writes a private, atomically replaced diagnostics file at `~/.mahfal-tools/agent-bridge-remote.status.json` (mode `0600`). Override its path with `MAHFAL_AGENT_REMOTE_STATUS`. The file contains process/connection state, poll and heartbeat timestamps, sanitized recent errors, consecutive and total failure counts, and processed-job count. It does not store relay credentials or job payloads.
+The remote worker writes a private, atomically replaced diagnostics file at `~/.mahfal-tools/agent-bridge-remote.status.json` (mode `0600`). Override its path with `MAHFAL_AGENT_REMOTE_STATUS`. The file contains process/connection state, poll and heartbeat timestamps, sanitized recent errors, consecutive and total failure counts, processed-job count, and the last job outcome, completion time, and error. A job can fail while relay polling remains connected; the status command reports that outcome separately and exits nonzero for a failed or lease-lost last job. A later successful heartbeat clears the previous heartbeat error. It does not store relay credentials or job payloads.
 
 Query the worker from another Termux process:
 
