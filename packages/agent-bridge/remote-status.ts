@@ -108,7 +108,7 @@ export function readRemoteWorkerStatus(
     !Number.isSafeInteger(value.totalFailures) ||
     !Number.isSafeInteger(value.heartbeatFailures) ||
     !Number.isSafeInteger(value.jobsProcessed) ||
-    ![null, "completed", "failed", "lease_lost"].includes(String(value.lastJobOutcome)) ||
+    !(value.lastJobOutcome === null || ["completed", "failed", "lease_lost"].includes(String(value.lastJobOutcome))) ||
     !(value.lastJobFinishedAt === null || typeof value.lastJobFinishedAt === "string") ||
     !(value.lastJobError === null || typeof value.lastJobError === "string")
   ) {
