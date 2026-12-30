@@ -109,9 +109,7 @@ export class RemoteAgentBridgeWorker {
     };
   }
 
-  private updateStatus(
-    patch: Partial<RemoteWorkerStatus>
-  ): void {
+  private updateStatus(patch: Partial<RemoteWorkerStatus>): void {
     this.status = {
       ...this.status,
       ...patch,
@@ -153,7 +151,20 @@ export class RemoteAgentBridgeWorker {
 
     if (!remoteJob) return false;
 
-    const job = toAgentJob(remoteJob);
+    let job: AgentJob;
+    try {
+      job = toAgentJob(remoteJob);
+    } catch (error) {
+      const message = sanitizeRemoteWorkerError(error);
+      this.updateStatus({
+        state: "degraded",
+        lastError: message,
+        consecutiveFailures: this.status.consecutiveFailures + 1,
+        totalFailures: this.status.totalFailures + 1
+      });
+      throw error;
+    }
+
     this.updateStatus({ currentJobId: job.id });
     let leaseLost = false;
     let heartbeatRunning = false;
