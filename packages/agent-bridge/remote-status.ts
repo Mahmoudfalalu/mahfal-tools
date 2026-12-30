@@ -19,6 +19,8 @@ export type RemoteWorkerConnectionState =
   | "degraded"
   | "stopped";
 
+export type RemoteWorkerJobOutcome = "completed" | "failed" | "lease_lost";
+
 export interface RemoteWorkerStatus {
   state: RemoteWorkerConnectionState;
   pid: number;
@@ -36,6 +38,9 @@ export interface RemoteWorkerStatus {
   lastHeartbeatError: string | null;
   jobsProcessed: number;
   currentJobId: string | null;
+  lastJobFinishedAt: string | null;
+  lastJobOutcome: RemoteWorkerJobOutcome | null;
+  lastJobError: string | null;
 }
 
 export function getRemoteWorkerStatusPath(): string {
@@ -102,7 +107,10 @@ export function readRemoteWorkerStatus(
     !Number.isSafeInteger(value.consecutiveFailures) ||
     !Number.isSafeInteger(value.totalFailures) ||
     !Number.isSafeInteger(value.heartbeatFailures) ||
-    !Number.isSafeInteger(value.jobsProcessed)
+    !Number.isSafeInteger(value.jobsProcessed) ||
+    ![null, "completed", "failed", "lease_lost"].includes(String(value.lastJobOutcome)) ||
+    !(value.lastJobFinishedAt === null || typeof value.lastJobFinishedAt === "string") ||
+    !(value.lastJobError === null || typeof value.lastJobError === "string")
   ) {
     throw new Error("Remote worker diagnostics file is invalid.");
   }
