@@ -62,13 +62,22 @@ function printStatus(status: RemoteWorkerStatus | null): void {
   process.stdout.write(`Total failures: ${status.totalFailures}\n`);
   process.stdout.write(`Heartbeat failures: ${status.heartbeatFailures}\n`);
   process.stdout.write(`Jobs processed: ${status.jobsProcessed}\n`);
+  process.stdout.write(`Last job outcome: ${status.lastJobOutcome ?? "none"}\n`);
+  process.stdout.write(`Last job finished: ${formatTime(status.lastJobFinishedAt)}\n`);
   if (status.currentJobId) {
     process.stdout.write(`Current job: ${status.currentJobId}\n`);
   }
   if (status.lastError) {
-    process.stdout.write(`Last error: ${status.lastError}\n`);
+    process.stdout.write(`Last worker error: ${status.lastError}\n`);
   }
-  if (connection === "degraded" || connection === "stale") {
+  if (status.lastHeartbeatError) {
+    process.stdout.write(`Last heartbeat error: ${status.lastHeartbeatError}\n`);
+  }
+  if (status.lastJobError) {
+    process.stdout.write(`Last job error: ${status.lastJobError}\n`);
+  }
+  if (connection === "degraded" || connection === "stale" ||
+      status.lastJobOutcome === "failed" || status.lastJobOutcome === "lease_lost") {
     process.exitCode = 1;
   }
 }
