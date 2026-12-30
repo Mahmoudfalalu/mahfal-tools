@@ -105,7 +105,10 @@ export class RemoteAgentBridgeWorker {
       heartbeatFailures: 0,
       lastHeartbeatError: null,
       jobsProcessed: 0,
-      currentJobId: null
+      currentJobId: null,
+      lastJobFinishedAt: null,
+      lastJobOutcome: null,
+      lastJobError: null
     };
   }
 
@@ -168,13 +171,18 @@ export class RemoteAgentBridgeWorker {
     this.updateStatus({ currentJobId: job.id });
     let leaseLost = false;
     let heartbeatRunning = false;
+    let jobOutcome: "completed" | "failed" | "lease_lost" = "completed";
+    let jobError: string | null = null;
 
     const heartbeat = setInterval(() => {
       if (heartbeatRunning || leaseLost) return;
       heartbeatRunning = true;
       void this.client.heartbeat(job.id)
         .then(() => {
-          this.updateStatus({ lastHeartbeatAt: new Date().toISOString() });
+          this.updateStatus({
+            lastHeartbeatAt: new Date().toISOString(),
+            lastHeartbeatError: null
+          });
         })
         .catch(error => {
           leaseLost = true;
@@ -193,20 +201,24 @@ export class RemoteAgentBridgeWorker {
 
     try {
       const result = resultObject(await this.dispatcher(job));
-      if (leaseLost) return true;
-
-      if (typeof result.exit_code === "number" && result.exit_code !== 0) {
-        const detail = String(result.stderr ?? result.stdout ?? "Operation failed.");
-        await this.client.fail(job.id, detail || "Operation failed.", result);
+      if (leaseLost) {
+        jobOutcome = "lease_lost";
+      } else if (typeof result.exit_code === "number" && result.exit_code !== 0) {
+        jobOutcome = "failed";
+        jobError = sanitizeRemoteWorkerError(
+          String(result.stderr ?? result.stdout ?? "Operation failed.")
+        );
+        await this.client.fail(job.id, jobError, result);
       } else {
         await this.client.complete(job.id, result);
       }
     } catch (error) {
+      jobOutcome = leaseLost ? "lease_lost" : "failed";
       if (!leaseLost) {
-        const message = sanitizeRemoteWorkerError(error);
+        jobError = sanitizeRemoteWorkerError(error);
         try {
-          await this.client.fail(job.id, message, {
-            dispatch_error: message
+          await this.client.fail(job.id, jobError, {
+            dispatch_error: jobError
           });
         } catch (finalizeError) {
           const finalMessage = sanitizeRemoteWorkerError(finalizeError);
@@ -216,13 +228,17 @@ export class RemoteAgentBridgeWorker {
             consecutiveFailures: this.status.consecutiveFailures + 1,
             totalFailures: this.status.totalFailures + 1
           });
+          jobError = finalMessage;
         }
       }
     } finally {
       clearInterval(heartbeat);
       this.updateStatus({
         currentJobId: null,
-        jobsProcessed: this.status.jobsProcessed + 1
+        jobsProcessed: this.status.jobsProcessed + 1,
+        lastJobFinishedAt: new Date().toISOString(),
+        lastJobOutcome: jobOutcome,
+        lastJobError: jobError
       });
     }
 
