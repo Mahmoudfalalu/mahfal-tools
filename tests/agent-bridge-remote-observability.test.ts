@@ -43,8 +43,37 @@ function sampleStatus(): RemoteWorkerStatus {
     heartbeatFailures: 0,
     lastHeartbeatError: null,
     jobsProcessed: 0,
-    currentJobId: null
+    currentJobId: null,
+    lastJobFinishedAt: null,
+    lastJobOutcome: null,
+    lastJobError: null
   };
+}
+
+function sampleJob(): RemoteRelayJob {
+  const now = new Date().toISOString();
+  return {
+    id: "job-123",
+    kind: "diagnose",
+    workspace: "mahfal-tools",
+    payload: {},
+    status: "running",
+    created_at: now,
+    updated_at: now,
+    lease_until: null,
+    error: null,
+    result: null,
+    attempts: 1
+  };
+}
+
+function mockClient(job: RemoteRelayJob) {
+  return {
+    claim: vi.fn().mockResolvedValue(job),
+    heartbeat: vi.fn().mockResolvedValue(undefined),
+    complete: vi.fn().mockResolvedValue(undefined),
+    fail: vi.fn().mockResolvedValue(undefined)
+  } as unknown as RemoteAgentRelayClient;
 }
 
 describe("remote worker diagnostics", () => {
@@ -80,27 +109,9 @@ describe("remote worker diagnostics", () => {
     expect(message).toContain("https://relay.example/path?[redacted]");
   });
 
-  it("records a successful poll and increments the processed-job counter", async () => {
+  it("records a successful poll and completed job", async () => {
     const path = temporaryPath();
-    const job: RemoteRelayJob = {
-      id: "job-123",
-      kind: "diagnose",
-      workspace: "mahfal-tools",
-      payload: {},
-      status: "running",
-      created_at: new Date().toISOString(),
-      updated_at: new Date().toISOString(),
-      lease_until: null,
-      error: null,
-      result: null,
-      attempts: 1
-    };
-    const client = {
-      claim: vi.fn().mockResolvedValue(job),
-      heartbeat: vi.fn().mockResolvedValue(undefined),
-      complete: vi.fn().mockResolvedValue(undefined),
-      fail: vi.fn().mockResolvedValue(undefined)
-    } as unknown as RemoteAgentRelayClient;
+    const client = mockClient(sampleJob());
     const worker = new RemoteAgentBridgeWorker(
       client,
       async () => ({ exit_code: 0, summary: "ok" }),
@@ -114,6 +125,53 @@ describe("remote worker diagnostics", () => {
     expect(status?.lastSuccessfulPollAt).toBeTruthy();
     expect(status?.jobsProcessed).toBe(1);
     expect(status?.currentJobId).toBeNull();
+    expect(status?.lastJobOutcome).toBe("completed");
+    expect(status?.lastJobFinishedAt).toBeTruthy();
+    expect(status?.lastJobError).toBeNull();
+  });
+
+  it("records dispatcher failures even when the relay accepts the failure update", async () => {
+    const path = temporaryPath();
+    const client = mockClient(sampleJob());
+    const worker = new RemoteAgentBridgeWorker(
+      client,
+      async () => { throw new Error("test runner crashed"); },
+      { statusPath: path }
+    );
+
+    await expect(worker.runOnce()).resolves.toBe(true);
+
+    const status = readRemoteWorkerStatus(path);
+    expect(client.fail).toHaveBeenCalledWith(
+      "job-123",
+      "test runner crashed",
+      { dispatch_error: "test runner crashed" }
+    );
+    expect(status?.state).toBe("connected");
+    expect(status?.lastJobOutcome).toBe("failed");
+    expect(status?.lastJobError).toBe("test runner crashed");
+    expect(status?.jobsProcessed).toBe(1);
+  });
+
+  it("records nonzero dispatcher exit results as failed jobs", async () => {
+    const path = temporaryPath();
+    const client = mockClient(sampleJob());
+    const worker = new RemoteAgentBridgeWorker(
+      client,
+      async () => ({ exit_code: 2, stderr: "unit tests failed" }),
+      { statusPath: path }
+    );
+
+    await expect(worker.runOnce()).resolves.toBe(true);
+
+    const status = readRemoteWorkerStatus(path);
+    expect(client.fail).toHaveBeenCalledWith(
+      "job-123",
+      "unit tests failed",
+      { exit_code: 2, stderr: "unit tests failed" }
+    );
+    expect(status?.lastJobOutcome).toBe("failed");
+    expect(status?.lastJobError).toBe("unit tests failed");
   });
 
   it("records consecutive polling failures without terminating the worker", async () => {
