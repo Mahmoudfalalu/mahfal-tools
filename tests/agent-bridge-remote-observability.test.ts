@@ -1,4 +1,4 @@
-import { mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { mkdtempSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
@@ -133,5 +133,27 @@ describe("remote worker diagnostics", () => {
     expect(status?.consecutiveFailures).toBe(1);
     expect(status?.totalFailures).toBe(1);
     expect(status?.lastError).toBe("relay unavailable");
+  });
+
+  it("marks malformed claimed jobs as degraded instead of silently treating the relay as healthy", async () => {
+    const path = temporaryPath();
+    const malformedJob = { id: "bad-job", kind: "shell", workspace: "mahfal-tools" };
+    const client = {
+      claim: vi.fn().mockResolvedValue(malformedJob),
+      heartbeat: vi.fn(),
+      complete: vi.fn(),
+      fail: vi.fn()
+    } as unknown as RemoteAgentRelayClient;
+    const worker = new RemoteAgentBridgeWorker(client, undefined, { statusPath: path });
+
+    await expect(worker.runOnce()).rejects.toThrow(
+      "Relay returned a malformed or unsupported job."
+    );
+
+    const status = readRemoteWorkerStatus(path);
+    expect(status?.state).toBe("degraded");
+    expect(status?.totalFailures).toBe(1);
+    expect(status?.lastError).toBe("Relay returned a malformed or unsupported job.");
+    expect(client.complete).not.toHaveBeenCalled();
   });
 });
