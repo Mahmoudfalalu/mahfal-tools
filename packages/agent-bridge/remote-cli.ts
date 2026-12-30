@@ -11,7 +11,7 @@ function isRemoteWorkerProcess(pid: number): boolean {
   try {
     process.kill(pid, 0);
   } catch (error) {
-    return (error as NodeJS.ErrnoException).code === "EPERM";
+    if ((error as NodeJS.ErrnoException).code !== "EPERM") return false;
   }
   try {
     const command = readFileSync(`/proc/${pid}/cmdline`, "utf8").replace(/\0/g, " ");
