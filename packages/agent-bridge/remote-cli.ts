@@ -1,6 +1,7 @@
 import { readFileSync } from "node:fs";
 import { RemoteAgentRelayClient } from "./remote-client.js";
 import { RemoteAgentBridgeWorker } from "./remote-worker.js";
+import { DeviceRegistry } from "./device-registry.js";
 import {
   getRemoteWorkerStatusPath,
   readRemoteWorkerStatus,
@@ -103,7 +104,8 @@ async function main(): Promise<void> {
   }
 
   const client = new RemoteAgentRelayClient();
-  const worker = new RemoteAgentBridgeWorker(client);
+  const registry = new DeviceRegistry();
+  const worker = new RemoteAgentBridgeWorker(client, undefined, { registry });
 
   const shutdown = () => {
     void worker.stop();
@@ -116,6 +118,7 @@ async function main(): Promise<void> {
   } finally {
     process.removeListener("SIGINT", shutdown);
     process.removeListener("SIGTERM", shutdown);
+    registry.close();
   }
 }
 
