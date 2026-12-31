@@ -194,6 +194,31 @@ describe("AgentJobStore", () => {
     ]);
   });
 
+
+  it("persists device ownership metadata without storing a device token", () => {
+    const job = store.enqueueJob({
+      kind: "inspect",
+      workspace: "mahfal-tools",
+      payload: { file_path: "README.md" },
+      deviceId: "device-1",
+      agentId: "agent-1",
+      registryWorkspaceId: "workspace-1"
+    });
+    expect(job.deviceId).toBe("device-1");
+    expect(job.agentId).toBe("agent-1");
+    expect(job.registryWorkspaceId).toBe("workspace-1");
+    expect(JSON.stringify(job)).not.toContain("deviceToken");
+  });
+
+  it("rejects incomplete device ownership metadata", () => {
+    expect(() => store.enqueueJob({
+      kind: "inspect",
+      workspace: "mahfal-tools",
+      payload: {},
+      deviceId: "device-1"
+    })).toThrow("Device-backed jobs require complete valid ownership metadata.");
+  });
+
   it("persists jobs after reopening the database", () => {
     const job = store.enqueueJob({
       kind: "inspect",
