@@ -206,6 +206,15 @@ Deno.serve(async (req: Request) => {
       const { data: device } = await db.from("relay_devices").select("id")
         .eq("id", parts[1]).eq("owner_credential_id", actor.id).is("revoked_at", null).maybeSingle();
       if (!device) return reply(404, { error: "Active device not found." });
+      const { data: previousWorkspace, error: previousError } = await db.from("relay_device_workspaces")
+        .select("id,revoked_at").eq("device_id", device.id).eq("workspace", body.workspace).maybeSingle();
+      if (previousError) return reply(500, { error: "Could not inspect workspace registration." });
+      if (previousWorkspace?.revoked_at) {
+        const { error: grantResetError } = await db.from("relay_agent_grants")
+          .update({ revoked_at: new Date().toISOString() })
+          .eq("device_workspace_id", previousWorkspace.id).is("revoked_at", null);
+        if (grantResetError) return reply(500, { error: "Could not reset grants before workspace reactivation." });
+      }
       const { data, error } = await db.from("relay_device_workspaces").upsert({
         device_id: device.id, workspace: body.workspace, revoked_at: null
       }, { onConflict: "device_id,workspace" }).select("id,device_id,workspace,created_at").single();
@@ -247,12 +256,19 @@ Deno.serve(async (req: Request) => {
       const { data: device } = await db.from("relay_devices").select("id")
         .eq("id", parts[1]).eq("owner_credential_id", actor.id).maybeSingle();
       if (!device) return reply(404, { error: "Device not found." });
+      const { data: workspace } = await db.from("relay_device_workspaces")
+        .select("id").eq("id", parts[3]).eq("device_id", device.id).is("revoked_at", null).maybeSingle();
+      if (!workspace) return reply(404, { error: "Active workspace not found." });
+      const { error: grantError } = await db.from("relay_agent_grants")
+        .update({ revoked_at: new Date().toISOString() })
+        .eq("device_workspace_id", workspace.id).is("revoked_at", null);
+      if (grantError) return reply(500, { error: "Could not revoke workspace grants." });
       const { data, error } = await db.from("relay_device_workspaces")
         .update({ revoked_at: new Date().toISOString() })
-        .eq("id", parts[3]).eq("device_id", device.id).is("revoked_at", null)
+        .eq("id", workspace.id).eq("device_id", device.id).is("revoked_at", null)
         .select("id").maybeSingle();
       if (error) return reply(500, { error: "Could not revoke workspace." });
-      if (!data) return reply(404, { error: "Active workspace not found." });
+      if (!data) return reply(409, { error: "Workspace state changed; retry the operation." });
       await audit(actor, "device_workspace_revoked", null, { device_id: device.id, workspace_id: data.id });
       return reply(200, { revoked: true });
     }
