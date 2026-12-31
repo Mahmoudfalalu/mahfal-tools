@@ -1,5 +1,8 @@
+import { spawn } from "node:child_process";
+import { once } from "node:events";
+import { setTimeout as delay } from "node:timers/promises";
 import { describe, expect, it } from "vitest";
-import { validateEditPayload, dispatchAgentJob } from "../packages/agent-bridge/dispatcher.js";
+import { validateEditPayload, dispatchAgentJob, terminateProcessTree } from "../packages/agent-bridge/dispatcher.js";
 import type { AgentJob } from "../packages/agent-bridge/job-store.js";
 
 describe("Agent Bridge dispatcher validation", () => {
@@ -74,5 +77,60 @@ describe("Agent Bridge dispatcher validation", () => {
     await expect(dispatchAgentJob(job)).rejects.toThrow(
       "Test suite must be all or agent-bridge."
     );
+  });
+});
+
+
+describe("Agent Bridge process-tree cancellation", () => {
+  it.skipIf(process.platform === "win32")("terminates descendants with the command process group", async () => {
+    const script = [
+      'const { spawn } = require("node:child_process");',
+      'const child = spawn(process.execPath, ["-e", "setInterval(() => {}, 1000)"], { stdio: "ignore" });',
+      'process.stdout.write(String(child.pid) + "\\n");',
+      'setInterval(() => {}, 1000);'
+    ].join("");
+    const parent = spawn(process.execPath, ["-e", script], {
+      detached: true,
+      stdio: ["ignore", "pipe", "ignore"]
+    });
+    let output = "";
+    const childPid = await new Promise<number>((resolve, reject) => {
+      const timer = setTimeout(() => reject(new Error("Child process did not start.")), 5_000);
+      parent.stdout.setEncoding("utf8");
+      parent.stdout.on("data", (chunk: string) => {
+        output += chunk;
+        const parsed = Number(output.trim());
+        if (Number.isInteger(parsed) && parsed > 0) {
+          clearTimeout(timer);
+          resolve(parsed);
+        }
+      });
+      parent.once("error", error => {
+        clearTimeout(timer);
+        reject(error);
+      });
+    });
+
+    const exited = once(parent, "exit");
+    terminateProcessTree(parent);
+    await Promise.race([
+      exited,
+      delay(5_000).then(() => { throw new Error("Parent process did not terminate."); })
+    ]);
+
+    let descendantAlive = true;
+    for (let attempt = 0; attempt < 30; attempt += 1) {
+      try {
+        process.kill(childPid, 0);
+        await delay(50);
+      } catch (error) {
+        if ((error as NodeJS.ErrnoException).code === "ESRCH") {
+          descendantAlive = false;
+          break;
+        }
+        throw error;
+      }
+    }
+    expect(descendantAlive).toBe(false);
   });
 });
