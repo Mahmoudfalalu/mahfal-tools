@@ -24,18 +24,18 @@ describe("PocketAgentRelayClient", () => {
       kind: "diagnose",
       workspace: "mahfal-tools",
       payload: {},
-      device_id: "device-1",
       agent_id: "agent-1",
-      registry_workspace_id: "workspace-1"
+      deviceToken: "d".repeat(64)
     });
 
     expect(result.job.id).toBe("job-1");
     expect(requestUrl).toBe("https://relay.example/functions/v1/agent-relay/jobs");
     expect(new Headers(requestInit?.headers).get("authorization"))
       .toBe("Bearer pocketagent-secret-token");
+    expect(new Headers(requestInit?.headers).get("x-mahfal-device-token"))
+      .toBe("d".repeat(64));
     expect(JSON.parse(String(requestInit?.body))).toEqual({
-      kind: "diagnose", workspace: "mahfal-tools", payload: {},
-      device_id: "device-1", agent_id: "agent-1", registry_workspace_id: "workspace-1"
+      kind: "diagnose", workspace: "mahfal-tools", payload: {}, agent_id: "agent-1"
     });
   });
 
