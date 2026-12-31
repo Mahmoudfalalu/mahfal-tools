@@ -170,18 +170,14 @@ Deno.serve(async (req: Request) => {
         return reply(400, { error: "A valid pairing challenge is required." });
       }
       const challengeHash = await sha256(body.challenge);
-      const now = new Date().toISOString();
-      const { data: pairing, error: pairingError } = await db.from("relay_pairing_requests")
-        .update({ consumed_at: now })
-        .eq("owner_credential_id", actor.id).eq("challenge_hash", challengeHash)
-        .is("consumed_at", null).gt("expires_at", now)
-        .select("id,label").maybeSingle();
-      if (pairingError || !pairing) return reply(409, { error: "Pairing challenge is invalid, expired, or already used." });
       const deviceToken = randomSecret();
-      const { data: device, error } = await db.from("relay_devices").insert({
-        owner_credential_id: actor.id, label: pairing.label, token_hash: await sha256(deviceToken)
-      }).select("id,label,created_at").single();
-      if (error || !device) return reply(500, { error: "Could not register device." });
+      const { data: pairedDevices, error } = await db.rpc("pair_relay_device", {
+        p_owner_credential_id: actor.id,
+        p_challenge_hash: challengeHash,
+        p_device_token_hash: await sha256(deviceToken)
+      });
+      const device = pairedDevices?.[0];
+      if (error || !device) return reply(409, { error: "Pairing challenge is invalid, expired, already used, or device registration failed." });
       await audit(actor, "device_paired", null, { device_id: device.id });
       return reply(201, { device, device_token: deviceToken });
     }
@@ -203,22 +199,13 @@ Deno.serve(async (req: Request) => {
       if (!body || !["mahfal-tools", "mahfal-ai"].includes(String(body.workspace))) {
         return reply(400, { error: "A supported workspace is required." });
       }
-      const { data: device } = await db.from("relay_devices").select("id")
-        .eq("id", parts[1]).eq("owner_credential_id", actor.id).is("revoked_at", null).maybeSingle();
-      if (!device) return reply(404, { error: "Active device not found." });
-      const { data: previousWorkspace, error: previousError } = await db.from("relay_device_workspaces")
-        .select("id,revoked_at").eq("device_id", device.id).eq("workspace", body.workspace).maybeSingle();
-      if (previousError) return reply(500, { error: "Could not inspect workspace registration." });
-      if (previousWorkspace?.revoked_at) {
-        const { error: grantResetError } = await db.from("relay_agent_grants")
-          .update({ revoked_at: new Date().toISOString() })
-          .eq("device_workspace_id", previousWorkspace.id).is("revoked_at", null);
-        if (grantResetError) return reply(500, { error: "Could not reset grants before workspace reactivation." });
-      }
-      const { data, error } = await db.from("relay_device_workspaces").upsert({
-        device_id: device.id, workspace: body.workspace, revoked_at: null
-      }, { onConflict: "device_id,workspace" }).select("id,device_id,workspace,created_at").single();
-      if (error || !data) return reply(500, { error: "Could not register workspace." });
+      const { data: workspaces, error } = await db.rpc("register_relay_device_workspace", {
+        p_owner_credential_id: actor.id,
+        p_device_id: parts[1],
+        p_workspace: body.workspace
+      });
+      const data = workspaces?.[0];
+      if (error || !data) return reply(404, { error: "Active device not found or workspace registration failed." });
       await audit(actor, "device_workspace_registered", null, { device_id: device.id, workspace: body.workspace });
       return reply(200, { workspace: data });
     }
@@ -253,23 +240,14 @@ Deno.serve(async (req: Request) => {
     if (req.method === "POST" && parts.length === 5 && parts[0] === "devices" && parts[2] === "workspaces" && parts[4] === "revoke") {
       const actor = await authenticate(req, "pocketagent");
       if (!actor) return reply(401, { error: "Unauthorized." });
-      const { data: device } = await db.from("relay_devices").select("id")
-        .eq("id", parts[1]).eq("owner_credential_id", actor.id).maybeSingle();
-      if (!device) return reply(404, { error: "Device not found." });
-      const { data: workspace } = await db.from("relay_device_workspaces")
-        .select("id").eq("id", parts[3]).eq("device_id", device.id).is("revoked_at", null).maybeSingle();
-      if (!workspace) return reply(404, { error: "Active workspace not found." });
-      const { error: grantError } = await db.from("relay_agent_grants")
-        .update({ revoked_at: new Date().toISOString() })
-        .eq("device_workspace_id", workspace.id).is("revoked_at", null);
-      if (grantError) return reply(500, { error: "Could not revoke workspace grants." });
-      const { data, error } = await db.from("relay_device_workspaces")
-        .update({ revoked_at: new Date().toISOString() })
-        .eq("id", workspace.id).eq("device_id", device.id).is("revoked_at", null)
-        .select("id").maybeSingle();
+      const { data: revoked, error } = await db.rpc("revoke_relay_device_workspace", {
+        p_owner_credential_id: actor.id,
+        p_device_id: parts[1],
+        p_workspace_id: parts[3]
+      });
       if (error) return reply(500, { error: "Could not revoke workspace." });
-      if (!data) return reply(409, { error: "Workspace state changed; retry the operation." });
-      await audit(actor, "device_workspace_revoked", null, { device_id: device.id, workspace_id: data.id });
+      if (revoked !== true) return reply(404, { error: "Device or active workspace not found." });
+      await audit(actor, "device_workspace_revoked", null, { device_id: parts[1], workspace_id: parts[3] });
       return reply(200, { revoked: true });
     }
 
