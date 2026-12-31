@@ -121,18 +121,14 @@ describe("RemoteAgentBridgeWorker", () => {
     );
   });
 
-  it("fails closed when hosted authorization cannot be checked", async () => {
+  it("does not dispatch or fail a job when hosted authorization is temporarily unavailable", async () => {
     const client = fakeClient({ authorize: vi.fn().mockRejectedValue(new Error("relay unavailable")) });
     const dispatcher = vi.fn().mockResolvedValue({});
     const worker = new RemoteAgentBridgeWorker(client, dispatcher);
 
-    expect(await worker.runOnce()).toBe(true);
+    await expect(worker.runOnce()).rejects.toThrow("relay unavailable");
     expect(dispatcher).not.toHaveBeenCalled();
-    expect(client.fail).toHaveBeenCalledWith(
-      job.id,
-      expect.stringContaining("authorization"),
-      { authorization_denied: true }
-    );
+    expect(client.fail).not.toHaveBeenCalled();
   });
 
   it("validates polling and heartbeat intervals", () => {
