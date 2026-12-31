@@ -173,7 +173,8 @@ begin
 
   update public.relay_pairing_requests
   set consumed_at = now()
-  where id = pairing_row.id and consumed_at is null;
+  where relay_pairing_requests.id = pairing_row.id
+    and relay_pairing_requests.consumed_at is null;
 
   return query
     insert into public.relay_devices(owner_credential_id, label, token_hash)
