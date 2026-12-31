@@ -85,6 +85,18 @@ export function writeRemoteWorkerStatus(
   }
 }
 
+function isTimestamp(value: unknown): value is string {
+  return typeof value === "string" && Number.isFinite(Date.parse(value));
+}
+
+function isNullableString(value: unknown): value is string | null {
+  return value === null || typeof value === "string";
+}
+
+function isCounter(value: unknown): value is number {
+  return Number.isSafeInteger(value) && (value as number) >= 0;
+}
+
 export function readRemoteWorkerStatus(
   path = getRemoteWorkerStatusPath()
 ): RemoteWorkerStatus | null {
@@ -98,20 +110,35 @@ export function readRemoteWorkerStatus(
   if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) {
     throw new Error("Remote worker diagnostics file is invalid.");
   }
+
   const value = parsed as Record<string, unknown>;
-  if (
-    !["starting", "connected", "degraded", "stopped"].includes(String(value.state)) ||
-    !Number.isSafeInteger(value.pid) ||
-    typeof value.updatedAt !== "string" ||
-    typeof value.startedAt !== "string" ||
-    !Number.isSafeInteger(value.consecutiveFailures) ||
-    !Number.isSafeInteger(value.totalFailures) ||
-    !Number.isSafeInteger(value.heartbeatFailures) ||
-    !Number.isSafeInteger(value.jobsProcessed) ||
-    !(value.lastJobOutcome === null || ["completed", "failed", "lease_lost"].includes(String(value.lastJobOutcome))) ||
-    !(value.lastJobFinishedAt === null || typeof value.lastJobFinishedAt === "string") ||
-    !(value.lastJobError === null || typeof value.lastJobError === "string")
-  ) {
+  const valid =
+    ["starting", "connected", "degraded", "stopped"].includes(String(value.state)) &&
+    Number.isSafeInteger(value.pid) && (value.pid as number) > 0 &&
+    isTimestamp(value.startedAt) &&
+    isTimestamp(value.updatedAt) &&
+    Number.isSafeInteger(value.pollIntervalMs) &&
+    (value.pollIntervalMs as number) >= 1_000 &&
+    (value.pollIntervalMs as number) <= 60_000 &&
+    Number.isSafeInteger(value.heartbeatIntervalMs) &&
+    (value.heartbeatIntervalMs as number) >= 1_000 &&
+    (value.heartbeatIntervalMs as number) < 60_000 &&
+    (value.lastPollAttemptAt === null || isTimestamp(value.lastPollAttemptAt)) &&
+    (value.lastSuccessfulPollAt === null || isTimestamp(value.lastSuccessfulPollAt)) &&
+    (value.lastHeartbeatAt === null || isTimestamp(value.lastHeartbeatAt)) &&
+    isNullableString(value.lastError) &&
+    isCounter(value.consecutiveFailures) &&
+    isCounter(value.totalFailures) &&
+    isCounter(value.heartbeatFailures) &&
+    isNullableString(value.lastHeartbeatError) &&
+    isCounter(value.jobsProcessed) &&
+    isNullableString(value.currentJobId) &&
+    (value.lastJobFinishedAt === null || isTimestamp(value.lastJobFinishedAt)) &&
+    (value.lastJobOutcome === null ||
+      ["completed", "failed", "lease_lost"].includes(String(value.lastJobOutcome))) &&
+    isNullableString(value.lastJobError);
+
+  if (!valid) {
     throw new Error("Remote worker diagnostics file is invalid.");
   }
   return value as unknown as RemoteWorkerStatus;
