@@ -206,7 +206,7 @@ Deno.serve(async (req: Request) => {
       });
       const data = workspaces?.[0];
       if (error || !data) return reply(404, { error: "Active device not found or workspace registration failed." });
-      await audit(actor, "device_workspace_registered", null, { device_id: device.id, workspace: body.workspace });
+      await audit(actor, "device_workspace_registered", null, { device_id: parts[1], workspace: body.workspace });
       return reply(200, { workspace: data });
     }
 
