@@ -241,6 +241,40 @@ Deno.serve(async (req: Request) => {
       return reply(200, { grant: data });
     }
 
+    if (req.method === "POST" && parts.length === 4 && parts[0] === "devices" && parts[2] === "workspaces" && parts[3] === "revoke") {
+      const actor = await authenticate(req, "pocketagent");
+      if (!actor) return reply(401, { error: "Unauthorized." });
+      const { data: device } = await db.from("relay_devices").select("id")
+        .eq("id", parts[1]).eq("owner_credential_id", actor.id).maybeSingle();
+      if (!device) return reply(404, { error: "Device not found." });
+      const { data, error } = await db.from("relay_device_workspaces")
+        .update({ revoked_at: new Date().toISOString() })
+        .eq("id", parts[3]).eq("device_id", device.id).is("revoked_at", null)
+        .select("id").maybeSingle();
+      if (error) return reply(500, { error: "Could not revoke workspace." });
+      if (!data) return reply(404, { error: "Active workspace not found." });
+      await audit(actor, "device_workspace_revoked", null, { device_id: device.id, workspace_id: data.id });
+      return reply(200, { revoked: true });
+    }
+
+    if (req.method === "POST" && parts.length === 4 && parts[0] === "devices" && parts[2] === "grants" && parts[3] === "revoke") {
+      const actor = await authenticate(req, "pocketagent");
+      if (!actor) return reply(401, { error: "Unauthorized." });
+      const { data: device } = await db.from("relay_devices").select("id")
+        .eq("id", parts[1]).eq("owner_credential_id", actor.id).maybeSingle();
+      if (!device) return reply(404, { error: "Device not found." });
+      const { data: workspaces } = await db.from("relay_device_workspaces").select("id").eq("device_id", device.id);
+      const workspaceIds = (workspaces ?? []).map((item) => item.id);
+      if (workspaceIds.length === 0) return reply(404, { error: "Device grant not found." });
+      const { data, error } = await db.from("relay_agent_grants").update({ revoked_at: new Date().toISOString() })
+        .eq("id", parts[3]).in("device_workspace_id", workspaceIds).is("revoked_at", null)
+        .select("id").maybeSingle();
+      if (error) return reply(500, { error: "Could not revoke agent grant." });
+      if (!data) return reply(404, { error: "Active agent grant not found." });
+      await audit(actor, "agent_grant_revoked", null, { device_id: device.id, grant_id: data.id });
+      return reply(200, { revoked: true });
+    }
+
     if (req.method === "POST" && parts.length === 3 && parts[0] === "devices" && parts[2] === "revoke") {
       const actor = await authenticate(req, "pocketagent");
       if (!actor) return reply(401, { error: "Unauthorized." });
@@ -300,7 +334,7 @@ Deno.serve(async (req: Request) => {
       const requested = Number(url.searchParams.get("limit") ?? "20");
       const limit = Number.isInteger(requested) ? Math.max(1, Math.min(requested, 50)) : 20;
       const { data, error } = await db.from("relay_jobs")
-        .select("id,kind,workspace,status,created_at,updated_at,lease_until,error,result")
+        .select("id,kind,workspace,status,created_at,updated_at,lease_until,error,result,device_id,agent_id,registry_workspace_id")
         .eq("created_by", actor.id).order("created_at", { ascending: false }).limit(limit);
       if (error) return reply(500, { error: "Could not list jobs." });
       return reply(200, { jobs: data ?? [] });
