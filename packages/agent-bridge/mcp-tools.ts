@@ -137,6 +137,9 @@ export function registerAgentRelayTools(
       }
     },
     async ({ kind, workspace, payload }) => {
+      if ((kind === "test" || kind === "build") && workspace !== "mahfal-tools") {
+        throw new Error("Tests and builds are currently restricted to the mahfal-tools workspace.");
+      }
       validatePayload(kind, payload);
       const response = await client().createJob({
         kind,
