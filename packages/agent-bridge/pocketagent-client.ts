@@ -2,6 +2,9 @@ export interface CreateRemoteAgentJob {
   kind: "inspect" | "edit" | "test" | "build" | "diagnose";
   workspace: "mahfal-tools" | "mahfal-ai";
   payload: Record<string, unknown>;
+  device_id: string;
+  agent_id: string;
+  registry_workspace_id: string;
 }
 
 export interface PocketAgentRelayClientOptions {
