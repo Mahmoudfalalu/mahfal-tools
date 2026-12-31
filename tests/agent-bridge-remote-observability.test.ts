@@ -259,6 +259,24 @@ describe("remote worker diagnostics", () => {
     );
   });
 
+  it("rejects parseable but non-canonical and impossible ISO timestamps", () => {
+    const path = temporaryPath();
+    const status = sampleStatus() as unknown as Record<string, unknown>;
+
+    for (const timestamp of [
+      "12/31/2026",
+      "2026-02-30T12:00:00.000Z",
+      "2026-12-31 12:00:00",
+      "2026-12-31T12:00:00Z"
+    ]) {
+      status.updatedAt = timestamp;
+      writeFileSync(path, JSON.stringify(status));
+      expect(() => readRemoteWorkerStatus(path)).toThrow(
+        "Remote worker diagnostics file is invalid."
+      );
+    }
+  });
+
   it("rejects non-string nullable diagnostic fields", () => {
     const path = temporaryPath();
     const status = sampleStatus() as unknown as Record<string, unknown>;
