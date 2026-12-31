@@ -144,7 +144,7 @@ describe("remote worker diagnostics", () => {
     const worker = new RemoteAgentBridgeWorker(
       client,
       async () => { throw new Error("test runner crashed"); },
-      { statusPath: path, registry: mockRegistry() }
+      { statusPath: path }
     );
 
     await expect(worker.runOnce()).resolves.toBe(true);
