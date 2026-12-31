@@ -1,10 +1,13 @@
 import type { AgentJob, AgentJobStore } from "./job-store.js";
 import { dispatchAgentJob } from "./dispatcher.js";
+import { DeviceRegistry } from "./device-registry.js";
+import { revalidateQueuedDeviceJob } from "./device-authorization.js";
 
 export interface AgentBridgeWorkerOptions {
   pollIntervalMs?: number;
   leaseMs?: number;
   heartbeatIntervalMs?: number;
+  registry?: DeviceRegistry;
 }
 
 export type AgentJobDispatcher = (job: AgentJob) => Promise<unknown>;
@@ -36,6 +39,7 @@ export class AgentBridgeWorker {
   private readonly pollIntervalMs: number;
   private readonly leaseMs: number;
   private readonly heartbeatIntervalMs: number;
+  private readonly registry?: DeviceRegistry;
 
   constructor(
     private readonly store: AgentJobStore,
@@ -46,6 +50,7 @@ export class AgentBridgeWorker {
     this.leaseMs = options.leaseMs ?? DEFAULTS.leaseMs;
     this.heartbeatIntervalMs =
       options.heartbeatIntervalMs ?? DEFAULTS.heartbeatIntervalMs;
+    this.registry = options.registry;
 
     if (!Number.isInteger(this.pollIntervalMs) ||
         this.pollIntervalMs < 100 || this.pollIntervalMs > 60_000) {
@@ -67,6 +72,28 @@ export class AgentBridgeWorker {
     this.store.recoverExpiredJobs();
     const job = this.store.claimNextJob(this.leaseMs);
     if (!job) return false;
+
+    const ownership = [job.deviceId, job.agentId, job.registryWorkspaceId];
+    const hasOwnership = ownership.some(value => value !== null);
+    if (hasOwnership) {
+      const completeOwnership = ownership.every(
+        value => typeof value === "string" && value.length > 0
+      );
+      const authorized = completeOwnership && this.registry !== undefined &&
+        revalidateQueuedDeviceJob(this.registry, {
+          deviceId: job.deviceId!,
+          agentId: job.agentId!,
+          workspaceId: job.registryWorkspaceId!,
+          workspace: job.workspace,
+          jobKind: job.kind
+        });
+      if (!authorized) {
+        this.store.failJob(job.id, "Device authorization is missing, revoked, or no longer grants this operation.", {
+          authorization_denied: true
+        });
+        return true;
+      }
+    }
 
     let leaseLost = false;
     const heartbeat = setInterval(() => {
