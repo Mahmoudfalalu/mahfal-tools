@@ -235,18 +235,26 @@ Deno.serve(async (req: Request) => {
           new Set(scopes).size !== scopes.length) {
         return reply(400, { error: "Workspace, agent_id, and unique supported scopes are required." });
       }
-      const { data: device } = await db.from("relay_devices").select("id")
-        .eq("id", parts[1]).eq("owner_credential_id", actor.id).is("revoked_at", null).maybeSingle();
-      if (!device) return reply(404, { error: "Active device not found." });
-      const { data: workspace } = await db.from("relay_device_workspaces").select("id")
-        .eq("device_id", device.id).eq("workspace", body.workspace).is("revoked_at", null).maybeSingle();
-      if (!workspace) return reply(404, { error: "Active registered workspace not found." });
-      const { data, error } = await db.from("relay_agent_grants").upsert({
-        device_workspace_id: workspace.id, agent_id: body.agent_id.trim(), scopes, revoked_at: null
-      }, { onConflict: "device_workspace_id,agent_id" }).select("id,device_workspace_id,agent_id,scopes,created_at").single();
-      if (error || !data) return reply(500, { error: "Could not grant agent access." });
-      await audit(actor, "agent_grant_updated", null, { device_id: device.id, agent_id: body.agent_id.trim(), workspace: body.workspace, scopes });
-      return reply(200, { grant: data });
+      const { data: grants, error } = await db.rpc("grant_relay_agent_access", {
+        p_owner_credential_id: actor.id,
+        p_device_id: parts[1],
+        p_workspace: body.workspace,
+        p_agent_id: body.agent_id.trim(),
+        p_scopes: scopes as string[]
+      });
+      const grant = grants?.[0];
+      if (error) return reply(error.code === "42501" ? 404 : error.code === "22023" ? 400 : 500, {
+        error: error.code === "42501"
+          ? "Active device, owner credential, or registered workspace not found."
+          : error.code === "22023"
+            ? "Invalid agent grant."
+            : "Could not grant agent access."
+      });
+      if (!grant) return reply(500, { error: "Could not grant agent access." });
+      await audit(actor, "agent_grant_updated", null, {
+        device_id: parts[1], agent_id: body.agent_id.trim(), workspace: body.workspace, scopes
+      });
+      return reply(200, { grant });
     }
 
     if (req.method === "POST" && parts.length === 5 && parts[0] === "devices" && parts[2] === "workspaces" && parts[4] === "revoke") {
@@ -266,18 +274,14 @@ Deno.serve(async (req: Request) => {
     if (req.method === "POST" && parts.length === 5 && parts[0] === "devices" && parts[2] === "grants" && parts[4] === "revoke") {
       const actor = await authenticate(req, "pocketagent");
       if (!actor) return reply(401, { error: "Unauthorized." });
-      const { data: device } = await db.from("relay_devices").select("id")
-        .eq("id", parts[1]).eq("owner_credential_id", actor.id).maybeSingle();
-      if (!device) return reply(404, { error: "Device not found." });
-      const { data: workspaces } = await db.from("relay_device_workspaces").select("id").eq("device_id", device.id);
-      const workspaceIds = (workspaces ?? []).map((item) => item.id);
-      if (workspaceIds.length === 0) return reply(404, { error: "Device grant not found." });
-      const { data, error } = await db.from("relay_agent_grants").update({ revoked_at: new Date().toISOString() })
-        .eq("id", parts[3]).in("device_workspace_id", workspaceIds).is("revoked_at", null)
-        .select("id").maybeSingle();
+      const { data: revoked, error } = await db.rpc("revoke_relay_agent_access", {
+        p_owner_credential_id: actor.id,
+        p_device_id: parts[1],
+        p_grant_id: parts[3]
+      });
       if (error) return reply(500, { error: "Could not revoke agent grant." });
-      if (!data) return reply(404, { error: "Active agent grant not found." });
-      await audit(actor, "agent_grant_revoked", null, { device_id: device.id, grant_id: data.id });
+      if (revoked !== true) return reply(404, { error: "Active agent grant not found." });
+      await audit(actor, "agent_grant_revoked", null, { device_id: parts[1], grant_id: parts[3] });
       return reply(200, { revoked: true });
     }
 
