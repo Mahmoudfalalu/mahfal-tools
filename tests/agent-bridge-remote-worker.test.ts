@@ -1,8 +1,11 @@
 import { describe, expect, it, vi } from "vitest";
+
+vi.mock("../packages/core/workspaces.js", () => ({
+  getWorkspaceRoot: () => "/virtual/mahfal-tools"
+}));
 import type { RemoteAgentRelayClient, RemoteRelayJob } from "../packages/agent-bridge/remote-client.js";
 import { RemoteAgentBridgeWorker } from "../packages/agent-bridge/remote-worker.js";
 import type { DeviceRegistry } from "../packages/agent-bridge/device-registry.js";
-import { getWorkspaceRoot } from "../packages/core/workspaces.js";
 
 const job: RemoteRelayJob = {
   id: "8b6d88d4-fab4-49e9-8a4d-2c8dc9c8f08d",
@@ -28,7 +31,7 @@ function fakeRegistry(overrides: Record<string, unknown> = {}) {
       id: "workspace-1",
       deviceId: "device-1",
       status: "active",
-      rootPath: getWorkspaceRoot("mahfal-tools")
+      rootPath: "/virtual/mahfal-tools"
     }),
     authorizeAgent: vi.fn().mockReturnValue(true),
     ...overrides
