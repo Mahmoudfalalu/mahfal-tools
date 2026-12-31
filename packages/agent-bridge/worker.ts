@@ -75,10 +75,10 @@ export class AgentBridgeWorker {
 
     const ownership = [job.deviceId, job.agentId, job.registryWorkspaceId];
     const hasOwnership = ownership.some(value => value !== null);
+    const completeOwnership = ownership.every(
+      value => typeof value === "string" && value.length > 0
+    );
     if (hasOwnership) {
-      const completeOwnership = ownership.every(
-        value => typeof value === "string" && value.length > 0
-      );
       const authorized = completeOwnership && this.registry !== undefined &&
         revalidateQueuedDeviceJob(this.registry, {
           deviceId: job.deviceId!,
