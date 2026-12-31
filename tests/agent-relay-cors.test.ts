@@ -8,8 +8,6 @@ describe("hosted Agent Relay CORS contract", () => {
       join(process.cwd(), "supabase/functions/agent-relay/index.ts"),
       "utf8"
     );
-    expect(source).toMatch(
-      /"access-control-allow-headers":\s*"[^"]*\\bx-mahfal-device-token\\b[^"]*"/
-    );
+    expect(source).toMatch(/"access-control-allow-headers":\s*"[^"]*x-mahfal-device-token[^"]*"/);
   });
 });
