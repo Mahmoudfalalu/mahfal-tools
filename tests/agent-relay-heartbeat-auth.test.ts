@@ -12,6 +12,24 @@ describe("hosted Agent Relay authorization heartbeat contract", () => {
     expect(source).not.toContain('db.rpc("heartbeat_relay_job"');
   });
 
+
+  it("rejects SQL NULL as well as non-object completion results", () => {
+    const migration = readFileSync(
+      join(process.cwd(), "supabase/migrations/20261231133000_authorized_relay_job_completion.sql"),
+      "utf8"
+    );
+    expect(migration).toMatch(/if p_result is null or jsonb_typeof\(p_result\) <> 'object' then/i);
+  });
+
+  it("fails closed when the publishable API key is not configured", () => {
+    const source = readFileSync(
+      join(process.cwd(), "supabase/functions/agent-relay/index.ts"),
+      "utf8"
+    );
+    expect(source).toContain("API_KEYS.size === 0");
+    expect(source).toContain("if (!API_KEYS.has(req.headers.get(\"apikey\") ?? \"\"))");
+  });
+
   it("locks active ownership and grant rows while validating authorization", () => {
     const migration = readFileSync(
       join(process.cwd(), "supabase/migrations/20261231121500_authorized_relay_job_heartbeat.sql"),
