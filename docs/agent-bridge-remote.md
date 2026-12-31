@@ -28,8 +28,8 @@ The local SQLite Agent Bridge remains independent. Local-only jobs use the local
 - Only SHA-256 credential hashes are stored in PostgreSQL.
 - The Edge Function uses the server-side Supabase key; it is never shipped to PocketAgent or Termux.
 - The public Supabase publishable/anon key is an application identifier, not a relay credential.
-- Every exposed table has RLS enabled and direct access revoked from `anon` and `authenticated`.
-- Database queue operations run through restricted service-role RPCs.
+- The device, workspace, grant, and pairing registry tables have RLS enabled without client policies. Direct table access is denied to `anon` and `authenticated`; credential and queue data are accessed through the Edge Function's server-side service client.
+- Ownership checks, authorization changes, and lease-sensitive job lifecycle transitions use restricted `service_role` RPCs; ordinary authenticated reads and job enqueue operations are performed by the server-side Edge Function.
 - Jobs are limited to inspect, edit, test, build, and diagnose in the two approved workspaces.
 - The worker reuses the existing fixed dispatcher. Payloads are never treated as shell commands.
 - Hosted job submission requires the PocketAgent credential plus a separate device token in `x-mahfal-device-token`, and an `agent_id`.
