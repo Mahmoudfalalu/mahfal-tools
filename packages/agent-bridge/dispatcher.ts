@@ -12,8 +12,7 @@ import {
   constants
 } from "node:fs";
 import { isAbsolute, relative, resolve, sep } from "node:path";
-import { execFile } from "node:child_process";
-import { promisify } from "node:util";
+import { execFile, spawn, type ChildProcess } from "node:child_process";
 
 import type { AgentJob, AgentWorkspace } from "./job-store.js";
 import { getWorkspaceRoot } from "../core/workspaces.js";
@@ -21,11 +20,45 @@ import { handleFileRead } from "../../tools/developer/file-read/handler.js";
 import { handleGitStatus } from "../../tools/developer/git-status/handler.js";
 import { handleWorkspaceList } from "../../tools/developer/workspace-list/handler.js";
 
-const execFileAsync = promisify(execFile);
 const MAX_FILE_BYTES = 128 * 1024;
 const MAX_OUTPUT_CHARS = 32 * 1024;
 const COMMAND_TIMEOUT_MS = 120_000;
 const MAX_BUFFER = 512 * 1024;
+
+/**
+ * Stop the complete process tree started for a fixed Agent Bridge operation.
+ * POSIX workers run each command in a dedicated process group. Windows uses
+ * taskkill /T because ChildProcess.kill() alone only targets the npm process.
+ */
+export function terminateProcessTree(child: ChildProcess): void {
+  const pid = child.pid;
+  if (!pid) {
+    child.kill("SIGTERM");
+    return;
+  }
+
+  if (process.platform === "win32") {
+    const killer = spawn("taskkill", ["/PID", String(pid), "/T", "/F"], {
+      stdio: "ignore",
+      windowsHide: true
+    });
+    killer.unref();
+    return;
+  }
+
+  try {
+    process.kill(-pid, "SIGTERM");
+  } catch {
+    child.kill("SIGTERM");
+  }
+
+  // A child may ignore SIGTERM. Escalate against the same isolated process
+  // group so descendants cannot outlive the worker's lease.
+  const escalation = setTimeout(() => {
+    try { process.kill(-pid, "SIGKILL"); } catch { /* group already exited */ }
+  }, 1_500);
+  escalation.unref();
+}
 
 const BLOCKED_NAMES = new Set([
   ".git", ".env", ".ssh", ".gnupg", "node_modules", "__pycache__",
@@ -216,13 +249,47 @@ async function runNpm(
     GIT_TERMINAL_PROMPT: "0"
   };
   try {
-    const result = await execFileAsync("npm", args, {
-      cwd,
-      env,
-      timeout: COMMAND_TIMEOUT_MS,
-      maxBuffer: MAX_BUFFER,
-      encoding: "utf8",
-      signal
+    const result = await new Promise<{ stdout: string; stderr: string }>((resolve, reject) => {
+      let timedOut = false;
+      let child: ChildProcess;
+      const onAbort = () => terminateProcessTree(child);
+      const timeout = setTimeout(() => {
+        timedOut = true;
+        terminateProcessTree(child);
+      }, COMMAND_TIMEOUT_MS);
+      timeout.unref();
+
+      child = execFile("npm", args, {
+        cwd,
+        env,
+        maxBuffer: MAX_BUFFER,
+        encoding: "utf8",
+        signal,
+        // On POSIX this gives the command its own process group. Windows
+        // process-tree termination is handled by terminateProcessTree().
+        detached: process.platform !== "win32"
+      }, (error, stdout, stderr) => {
+        clearTimeout(timeout);
+        signal?.removeEventListener("abort", onAbort);
+        if (error) {
+          const failure = error as NodeJS.ErrnoException & {
+            stdout?: string;
+            stderr?: string;
+          };
+          failure.stdout = String(stdout ?? "");
+          failure.stderr = String(stderr ?? "");
+          if (timedOut) failure.message = "Command timed out.";
+          reject(failure);
+        } else {
+          resolve({ stdout: String(stdout ?? ""), stderr: String(stderr ?? "") });
+        }
+      });
+
+      if (signal?.aborted) {
+        onAbort();
+      } else {
+        signal?.addEventListener("abort", onAbort, { once: true });
+      }
     });
     return {
       exit_code: 0,
