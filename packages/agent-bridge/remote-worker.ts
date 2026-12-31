@@ -1,5 +1,7 @@
 import type { AgentJob } from "./job-store.js";
 import { dispatchAgentJob } from "./dispatcher.js";
+import { DeviceRegistry } from "./device-registry.js";
+import { revalidateQueuedDeviceJob } from "./device-authorization.js";
 import {
   RemoteAgentRelayClient,
   type RemoteRelayJob
@@ -15,6 +17,7 @@ export interface RemoteAgentBridgeWorkerOptions {
   pollIntervalMs?: number;
   heartbeatIntervalMs?: number;
   statusPath?: string;
+  registry?: DeviceRegistry;
 }
 
 export type RemoteAgentJobDispatcher = (job: AgentJob) => Promise<unknown>;
@@ -70,6 +73,7 @@ export class RemoteAgentBridgeWorker {
   private readonly pollIntervalMs: number;
   private readonly heartbeatIntervalMs: number;
   private readonly statusPath: string;
+  private readonly registry?: DeviceRegistry;
   private status: RemoteWorkerStatus;
 
   constructor(
@@ -81,6 +85,7 @@ export class RemoteAgentBridgeWorker {
     this.heartbeatIntervalMs =
       options.heartbeatIntervalMs ?? DEFAULTS.heartbeatIntervalMs;
     this.statusPath = options.statusPath ?? getRemoteWorkerStatusPath();
+    this.registry = options.registry;
 
     if (!Number.isInteger(this.pollIntervalMs) ||
         this.pollIntervalMs < 1_000 || this.pollIntervalMs > 60_000) {
@@ -172,6 +177,37 @@ export class RemoteAgentBridgeWorker {
     }
 
     this.updateStatus({ currentJobId: job.id });
+
+    // Remote jobs must carry device/workspace/agent ownership and be checked
+    // against this worker's local registry before any project operation runs.
+    const ownership = [job.deviceId, job.agentId, job.registryWorkspaceId];
+    const completeOwnership = ownership.every(
+      value => typeof value === "string" && value.length > 0
+    );
+    const authorized = completeOwnership && this.registry !== undefined &&
+      revalidateQueuedDeviceJob(this.registry, {
+        deviceId: job.deviceId!,
+        agentId: job.agentId!,
+        workspaceId: job.registryWorkspaceId!,
+        workspace: job.workspace,
+        jobKind: job.kind
+      });
+    if (!authorized) {
+      const message = "Remote job authorization is missing, revoked, or no longer grants this operation.";
+      try {
+        await this.client.fail(job.id, message, { authorization_denied: true });
+      } finally {
+        this.updateStatus({
+          currentJobId: null,
+          jobsProcessed: this.status.jobsProcessed + 1,
+          lastJobFinishedAt: new Date().toISOString(),
+          lastJobOutcome: "failed",
+          lastJobError: message
+        });
+      }
+      return true;
+    }
+
     let leaseLost = false;
     let heartbeatRunning = false;
     let jobOutcome: "completed" | "failed" | "lease_lost" = "completed";
