@@ -4,10 +4,17 @@ import {
   RemoteAgentRelayClient,
   type RemoteRelayJob
 } from "./remote-client.js";
+import {
+  getRemoteWorkerStatusPath,
+  sanitizeRemoteWorkerError,
+  writeRemoteWorkerStatus,
+  type RemoteWorkerStatus
+} from "./remote-status.js";
 
 export interface RemoteAgentBridgeWorkerOptions {
   pollIntervalMs?: number;
   heartbeatIntervalMs?: number;
+  statusPath?: string;
 }
 
 export type RemoteAgentJobDispatcher = (job: AgentJob) => Promise<unknown>;
@@ -22,10 +29,6 @@ function resultObject(value: unknown): Record<string, unknown> {
     return { value: String(value) };
   }
   return value as Record<string, unknown>;
-}
-
-function errorMessage(error: unknown): string {
-  return error instanceof Error ? error.message : String(error);
 }
 
 function toAgentJob(job: RemoteRelayJob): AgentJob {
@@ -56,13 +59,15 @@ function toAgentJob(job: RemoteRelayJob): AgentJob {
 /**
  * Polls the hosted relay over outbound HTTPS and executes only the existing
  * fixed Agent Bridge dispatcher. It does not open a listener or access the
- * remote database directly.
+ * remote database directly. Diagnostics are written to a private local file.
  */
 export class RemoteAgentBridgeWorker {
   private stopping = false;
   private loopPromise: Promise<void> | null = null;
   private readonly pollIntervalMs: number;
   private readonly heartbeatIntervalMs: number;
+  private readonly statusPath: string;
+  private status: RemoteWorkerStatus;
 
   constructor(
     private readonly client: RemoteAgentRelayClient,
@@ -72,6 +77,7 @@ export class RemoteAgentBridgeWorker {
     this.pollIntervalMs = options.pollIntervalMs ?? DEFAULTS.pollIntervalMs;
     this.heartbeatIntervalMs =
       options.heartbeatIntervalMs ?? DEFAULTS.heartbeatIntervalMs;
+    this.statusPath = options.statusPath ?? getRemoteWorkerStatusPath();
 
     if (!Number.isInteger(this.pollIntervalMs) ||
         this.pollIntervalMs < 1_000 || this.pollIntervalMs > 60_000) {
@@ -81,46 +87,159 @@ export class RemoteAgentBridgeWorker {
         this.heartbeatIntervalMs < 1_000 || this.heartbeatIntervalMs >= 60_000) {
       throw new Error("Remote heartbeat interval must be between 1 and 59 seconds.");
     }
+
+    const now = new Date().toISOString();
+    this.status = {
+      state: "stopped",
+      pid: process.pid,
+      startedAt: now,
+      updatedAt: now,
+      pollIntervalMs: this.pollIntervalMs,
+      heartbeatIntervalMs: this.heartbeatIntervalMs,
+      lastPollAttemptAt: null,
+      lastSuccessfulPollAt: null,
+      lastHeartbeatAt: null,
+      lastError: null,
+      consecutiveFailures: 0,
+      totalFailures: 0,
+      heartbeatFailures: 0,
+      lastHeartbeatError: null,
+      jobsProcessed: 0,
+      currentJobId: null,
+      lastJobFinishedAt: null,
+      lastJobOutcome: null,
+      lastJobError: null
+    };
+  }
+
+  private updateStatus(patch: Partial<RemoteWorkerStatus>): void {
+    this.status = {
+      ...this.status,
+      ...patch,
+      updatedAt: new Date().toISOString()
+    };
+    try {
+      writeRemoteWorkerStatus(this.status, this.statusPath);
+    } catch (error) {
+      // Diagnostics must never prevent a job from being handled safely.
+      process.stderr.write(
+        `Remote Agent Bridge: unable to write diagnostics: ${sanitizeRemoteWorkerError(error)}\n`
+      );
+    }
   }
 
   async runOnce(): Promise<boolean> {
-    const remoteJob = await this.client.claim();
+    this.updateStatus({ lastPollAttemptAt: new Date().toISOString() });
+
+    let remoteJob: RemoteRelayJob | null;
+    try {
+      remoteJob = await this.client.claim();
+    } catch (error) {
+      const message = sanitizeRemoteWorkerError(error);
+      this.updateStatus({
+        state: "degraded",
+        lastError: message,
+        consecutiveFailures: this.status.consecutiveFailures + 1,
+        totalFailures: this.status.totalFailures + 1
+      });
+      throw error;
+    }
+
+    this.updateStatus({
+      state: "connected",
+      lastSuccessfulPollAt: new Date().toISOString(),
+      lastError: null,
+      consecutiveFailures: 0
+    });
+
     if (!remoteJob) return false;
 
-    const job = toAgentJob(remoteJob);
+    let job: AgentJob;
+    try {
+      job = toAgentJob(remoteJob);
+    } catch (error) {
+      const message = sanitizeRemoteWorkerError(error);
+      this.updateStatus({
+        state: "degraded",
+        lastError: message,
+        consecutiveFailures: this.status.consecutiveFailures + 1,
+        totalFailures: this.status.totalFailures + 1
+      });
+      throw error;
+    }
+
+    this.updateStatus({ currentJobId: job.id });
     let leaseLost = false;
     let heartbeatRunning = false;
+    let jobOutcome: "completed" | "failed" | "lease_lost" = "completed";
+    let jobError: string | null = null;
 
     const heartbeat = setInterval(() => {
       if (heartbeatRunning || leaseLost) return;
       heartbeatRunning = true;
       void this.client.heartbeat(job.id)
-        .catch(() => { leaseLost = true; })
+        .then(() => {
+          this.updateStatus({
+            lastHeartbeatAt: new Date().toISOString(),
+            lastHeartbeatError: null
+          });
+        })
+        .catch(error => {
+          leaseLost = true;
+          const message = sanitizeRemoteWorkerError(error);
+          this.updateStatus({
+            state: "degraded",
+            lastError: message,
+            lastHeartbeatError: message,
+            heartbeatFailures: this.status.heartbeatFailures + 1,
+            consecutiveFailures: this.status.consecutiveFailures + 1,
+            totalFailures: this.status.totalFailures + 1
+          });
+        })
         .finally(() => { heartbeatRunning = false; });
     }, this.heartbeatIntervalMs);
 
     try {
       const result = resultObject(await this.dispatcher(job));
-      if (leaseLost) return true;
-
-      if (typeof result.exit_code === "number" && result.exit_code !== 0) {
-        const detail = String(result.stderr ?? result.stdout ?? "Operation failed.");
-        await this.client.fail(job.id, detail || "Operation failed.", result);
+      if (leaseLost) {
+        jobOutcome = "lease_lost";
+      } else if (typeof result.exit_code === "number" && result.exit_code !== 0) {
+        jobOutcome = "failed";
+        jobError = sanitizeRemoteWorkerError(
+          String(result.stderr ?? result.stdout ?? "Operation failed.")
+        );
+        await this.client.fail(job.id, jobError, result);
       } else {
         await this.client.complete(job.id, result);
       }
     } catch (error) {
+      jobOutcome = leaseLost ? "lease_lost" : "failed";
       if (!leaseLost) {
+        jobError = sanitizeRemoteWorkerError(error);
         try {
-          await this.client.fail(job.id, errorMessage(error), {
-            dispatch_error: errorMessage(error)
+          await this.client.fail(job.id, jobError, {
+            dispatch_error: jobError
           });
-        } catch {
-          // A lost lease or network outage must not be finalized by this worker.
+        } catch (finalizeError) {
+          const finalMessage = sanitizeRemoteWorkerError(finalizeError);
+          this.updateStatus({
+            state: "degraded",
+            lastError: finalMessage,
+            consecutiveFailures: this.status.consecutiveFailures + 1,
+            totalFailures: this.status.totalFailures + 1
+          });
+          jobError = finalMessage;
         }
       }
     } finally {
       clearInterval(heartbeat);
+      this.updateStatus({
+        currentJobId: null,
+        jobsProcessed: this.status.jobsProcessed + 1,
+        lastJobFinishedAt: new Date().toISOString(),
+        lastJobOutcome: jobOutcome,
+        lastJobError: jobError
+      });
     }
 
     return true;
@@ -129,8 +248,15 @@ export class RemoteAgentBridgeWorker {
   start(): Promise<void> {
     if (this.loopPromise) return this.loopPromise;
     this.stopping = false;
+    this.updateStatus({
+      state: "starting",
+      pid: process.pid,
+      startedAt: new Date().toISOString(),
+      lastError: null
+    });
     this.loopPromise = this.runLoop().finally(() => {
       this.loopPromise = null;
+      this.updateStatus({ state: "stopped", currentJobId: null });
     });
     return this.loopPromise;
   }
@@ -138,6 +264,9 @@ export class RemoteAgentBridgeWorker {
   async stop(): Promise<void> {
     this.stopping = true;
     await this.loopPromise;
+    if (!this.loopPromise) {
+      this.updateStatus({ state: "stopped", currentJobId: null });
+    }
   }
 
   private async runLoop(): Promise<void> {
@@ -146,7 +275,7 @@ export class RemoteAgentBridgeWorker {
       try {
         processed = await this.runOnce();
       } catch {
-        // A temporary network error must not permanently stop remote polling.
+        // runOnce records the failure; keep retrying after transient errors.
       }
       if (!processed && !this.stopping) {
         await new Promise(resolve => setTimeout(resolve, this.pollIntervalMs));
