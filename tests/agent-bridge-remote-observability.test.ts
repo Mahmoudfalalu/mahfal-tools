@@ -222,4 +222,51 @@ describe("remote worker diagnostics", () => {
     expect(status?.lastError).toBe("Relay returned a malformed or unsupported job.");
     expect(client.complete).not.toHaveBeenCalled();
   });
+ 
+  it("rejects diagnostics with missing required fields", () => {
+    const path = temporaryPath();
+    const status = sampleStatus() as unknown as Record<string, unknown>;
+    delete status.lastHeartbeatError;
+    writeFileSync(path, JSON.stringify(status));
+
+    expect(() => readRemoteWorkerStatus(path)).toThrow(
+      "Remote worker diagnostics file is invalid."
+    );
+  });
+
+  it("rejects invalid timestamps, intervals, and negative counters", () => {
+    const path = temporaryPath();
+    const status = sampleStatus() as unknown as Record<string, unknown>;
+    status.updatedAt = "not-a-date";
+    writeFileSync(path, JSON.stringify(status));
+
+    expect(() => readRemoteWorkerStatus(path)).toThrow(
+      "Remote worker diagnostics file is invalid."
+    );
+
+    status.updatedAt = new Date().toISOString();
+    status.pollIntervalMs = 0;
+    writeFileSync(path, JSON.stringify(status));
+    expect(() => readRemoteWorkerStatus(path)).toThrow(
+      "Remote worker diagnostics file is invalid."
+    );
+
+    status.pollIntervalMs = 5_000;
+    status.totalFailures = -1;
+    writeFileSync(path, JSON.stringify(status));
+    expect(() => readRemoteWorkerStatus(path)).toThrow(
+      "Remote worker diagnostics file is invalid."
+    );
+  });
+
+  it("rejects non-string nullable diagnostic fields", () => {
+    const path = temporaryPath();
+    const status = sampleStatus() as unknown as Record<string, unknown>;
+    status.lastError = { message: "unexpected object" };
+    writeFileSync(path, JSON.stringify(status));
+
+    expect(() => readRemoteWorkerStatus(path)).toThrow(
+      "Remote worker diagnostics file is invalid."
+    );
+  });
 });
