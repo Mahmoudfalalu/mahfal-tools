@@ -80,6 +80,8 @@ Configure these variables in the private env file used by the npm script:
 - `MAHFAL_AGENT_RELAY_API_KEY`
 - `MAHFAL_AGENT_RELAY_WORKER_TOKEN`
 
+Remote jobs are authorized by the hosted Supabase registry, not by the local SQLite DeviceRegistry. The PocketAgent client must pair a device, register one of the fixed workspaces, grant the intended agent its required scopes, and pass the device token only through the `x-mahfal-device-token` header when submitting a job. The relay derives ownership metadata and the worker revalidates the hosted grant and active lease immediately before dispatch. Device tokens are never placed in job payloads.
+
 Do not commit the env file or put credentials in job payloads, logs, or diagnostics. Start the worker with:
 
 ```bash
@@ -103,6 +105,6 @@ The job payload is data, not a shell command. Do not pass it to `exec`, `spawn`,
 ## Local verification
 
 ```bash
-npm test -- tests/agent-bridge-remote-worker.test.ts tests/agent-bridge-remote-observability.test.ts
+npm test -- tests/agent-bridge-remote-worker.test.ts tests/agent-bridge-remote-observability.test.ts tests/agent-bridge-remote-client.test.ts tests/agent-bridge-pocketagent-client.test.ts
 npm run build
 ```

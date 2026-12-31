@@ -17,7 +17,7 @@ export interface RemoteAgentBridgeWorkerOptions {
   statusPath?: string;
 }
 
-export type RemoteAgentJobDispatcher = (job: AgentJob) => Promise<unknown>;
+export type RemoteAgentJobDispatcher = (job: AgentJob, signal?: AbortSignal) => Promise<unknown>;
 
 const DEFAULTS = {
   pollIntervalMs: 5_000,
@@ -52,7 +52,10 @@ function toAgentJob(job: RemoteRelayJob): AgentJob {
     updatedAt: job.updated_at,
     leaseUntil: job.lease_until,
     error: job.error,
-    result: job.result
+    result: job.result,
+    deviceId: job.device_id ?? null,
+    agentId: job.agent_id ?? null,
+    registryWorkspaceId: job.registry_workspace_id ?? null
   };
 }
 
@@ -169,8 +172,47 @@ export class RemoteAgentBridgeWorker {
     }
 
     this.updateStatus({ currentJobId: job.id });
+
+    // Hosted authorization is authoritative for remote jobs. The worker asks
+    // the relay to revalidate the current device, workspace, grant and lease.
+    const ownership = [job.deviceId, job.agentId, job.registryWorkspaceId];
+    const completeOwnership = ownership.every(
+      value => typeof value === "string" && value.length > 0
+    );
+    let authorized = false;
+    if (completeOwnership) {
+      try {
+        authorized = await this.client.authorize(job.id);
+      } catch (error) {
+        const message = sanitizeRemoteWorkerError(error);
+        this.updateStatus({
+          state: "degraded",
+          lastError: message,
+          consecutiveFailures: this.status.consecutiveFailures + 1,
+          totalFailures: this.status.totalFailures + 1
+        });
+        throw error;
+      }
+    }
+    if (!authorized) {
+      const message = "Remote job authorization is missing, revoked, or no longer grants this operation.";
+      try {
+        await this.client.fail(job.id, message, { authorization_denied: true });
+      } finally {
+        this.updateStatus({
+          currentJobId: null,
+          jobsProcessed: this.status.jobsProcessed + 1,
+          lastJobFinishedAt: new Date().toISOString(),
+          lastJobOutcome: "failed",
+          lastJobError: message
+        });
+      }
+      return true;
+    }
+
     let leaseLost = false;
     let heartbeatRunning = false;
+    const abortController = new AbortController();
     let jobOutcome: "completed" | "failed" | "lease_lost" = "completed";
     let jobError: string | null = null;
 
@@ -186,6 +228,7 @@ export class RemoteAgentBridgeWorker {
         })
         .catch(error => {
           leaseLost = true;
+          abortController.abort();
           const message = sanitizeRemoteWorkerError(error);
           this.updateStatus({
             state: "degraded",
@@ -200,7 +243,7 @@ export class RemoteAgentBridgeWorker {
     }, this.heartbeatIntervalMs);
 
     try {
-      const result = resultObject(await this.dispatcher(job));
+      const result = resultObject(await this.dispatcher(job, abortController.signal));
       if (leaseLost) {
         jobOutcome = "lease_lost";
       } else if (typeof result.exit_code === "number" && result.exit_code !== 0) {

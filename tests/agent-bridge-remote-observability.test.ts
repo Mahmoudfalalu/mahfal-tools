@@ -2,6 +2,10 @@ import { mkdtempSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
+
+vi.mock("../packages/core/workspaces.js", () => ({
+  getWorkspaceRoot: () => "/virtual/mahfal-tools"
+}));
 import type { RemoteAgentRelayClient, RemoteRelayJob } from "../packages/agent-bridge/remote-client.js";
 import { RemoteAgentBridgeWorker } from "../packages/agent-bridge/remote-worker.js";
 import {
@@ -63,6 +67,9 @@ function sampleJob(): RemoteRelayJob {
     lease_until: null,
     error: null,
     result: null,
+    device_id: "device-1",
+    agent_id: "agent-1",
+    registry_workspace_id: "workspace-1",
     attempts: 1
   };
 }
@@ -70,6 +77,7 @@ function sampleJob(): RemoteRelayJob {
 function mockClient(job: RemoteRelayJob) {
   return {
     claim: vi.fn().mockResolvedValue(job),
+    authorize: vi.fn().mockResolvedValue(true),
     heartbeat: vi.fn().mockResolvedValue(undefined),
     complete: vi.fn().mockResolvedValue(undefined),
     fail: vi.fn().mockResolvedValue(undefined)
@@ -213,5 +221,70 @@ describe("remote worker diagnostics", () => {
     expect(status?.totalFailures).toBe(1);
     expect(status?.lastError).toBe("Relay returned a malformed or unsupported job.");
     expect(client.complete).not.toHaveBeenCalled();
+  });
+ 
+  it("rejects diagnostics with missing required fields", () => {
+    const path = temporaryPath();
+    const status = sampleStatus() as unknown as Record<string, unknown>;
+    delete status.lastHeartbeatError;
+    writeFileSync(path, JSON.stringify(status));
+
+    expect(() => readRemoteWorkerStatus(path)).toThrow(
+      "Remote worker diagnostics file is invalid."
+    );
+  });
+
+  it("rejects invalid timestamps, intervals, and negative counters", () => {
+    const path = temporaryPath();
+    const status = sampleStatus() as unknown as Record<string, unknown>;
+    status.updatedAt = "not-a-date";
+    writeFileSync(path, JSON.stringify(status));
+
+    expect(() => readRemoteWorkerStatus(path)).toThrow(
+      "Remote worker diagnostics file is invalid."
+    );
+
+    status.updatedAt = new Date().toISOString();
+    status.pollIntervalMs = 0;
+    writeFileSync(path, JSON.stringify(status));
+    expect(() => readRemoteWorkerStatus(path)).toThrow(
+      "Remote worker diagnostics file is invalid."
+    );
+
+    status.pollIntervalMs = 5_000;
+    status.totalFailures = -1;
+    writeFileSync(path, JSON.stringify(status));
+    expect(() => readRemoteWorkerStatus(path)).toThrow(
+      "Remote worker diagnostics file is invalid."
+    );
+  });
+
+  it("rejects parseable but non-canonical and impossible ISO timestamps", () => {
+    const path = temporaryPath();
+    const status = sampleStatus() as unknown as Record<string, unknown>;
+
+    for (const timestamp of [
+      "12/31/2026",
+      "2026-02-30T12:00:00.000Z",
+      "2026-12-31 12:00:00",
+      "2026-12-31T12:00:00Z"
+    ]) {
+      status.updatedAt = timestamp;
+      writeFileSync(path, JSON.stringify(status));
+      expect(() => readRemoteWorkerStatus(path)).toThrow(
+        "Remote worker diagnostics file is invalid."
+      );
+    }
+  });
+
+  it("rejects non-string nullable diagnostic fields", () => {
+    const path = temporaryPath();
+    const status = sampleStatus() as unknown as Record<string, unknown>;
+    status.lastError = { message: "unexpected object" };
+    writeFileSync(path, JSON.stringify(status));
+
+    expect(() => readRemoteWorkerStatus(path)).toThrow(
+      "Remote worker diagnostics file is invalid."
+    );
   });
 });

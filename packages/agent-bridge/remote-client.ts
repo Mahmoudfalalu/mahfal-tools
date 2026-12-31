@@ -9,6 +9,10 @@ export interface RemoteRelayJob {
   lease_until: string | null;
   error: string | null;
   result: Record<string, unknown> | null;
+  /** Required ownership metadata; revalidated against the hosted authorization registry. */
+  device_id: string;
+  agent_id: string;
+  registry_workspace_id: string;
   attempts: number;
 }
 
@@ -76,6 +80,11 @@ export class RemoteAgentRelayClient {
   async claim(): Promise<RemoteRelayJob | null> {
     const result = await this.post<{ job: RemoteRelayJob | null }>("/worker/claim");
     return result.job ?? null;
+  }
+
+  async authorize(jobId: string): Promise<boolean> {
+    const result = await this.post<{ authorized: boolean }>("/worker/authorize", { job_id: jobId });
+    return result.authorized === true;
   }
 
   async heartbeat(jobId: string): Promise<void> {

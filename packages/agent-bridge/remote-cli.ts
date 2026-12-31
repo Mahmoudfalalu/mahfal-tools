@@ -1,4 +1,5 @@
-import { readFileSync } from "node:fs";
+import { readFileSync, readlinkSync } from "node:fs";
+import { resolve } from "node:path";
 import { RemoteAgentRelayClient } from "./remote-client.js";
 import { RemoteAgentBridgeWorker } from "./remote-worker.js";
 import {
@@ -14,9 +15,23 @@ function isRemoteWorkerProcess(pid: number): boolean {
     if ((error as NodeJS.ErrnoException).code !== "EPERM") return false;
   }
   try {
-    const command = readFileSync(`/proc/${pid}/cmdline`, "utf8").replace(/\0/g, " ");
-    return command.includes("packages/agent-bridge/remote-cli.ts") ||
-      command.includes("agent-bridge/remote-cli.js");
+    const args = readFileSync(`/proc/${pid}/cmdline`, "utf8").split("\0").filter(Boolean);
+    const executable = args[0]?.split("/").pop();
+    const scriptIndex = args.findIndex(argument =>
+      argument === "packages/agent-bridge/remote-cli.ts" ||
+      argument === "packages/agent-bridge/remote-cli.js"
+    );
+    if (
+      !["node", "nodejs"].includes(executable ?? "") ||
+      scriptIndex < 1 ||
+      args.includes("-e") ||
+      args.includes("--eval") ||
+      args[scriptIndex - 2] !== "--import" ||
+      args[scriptIndex - 1] !== "tsx"
+    ) {
+      return false;
+    }
+    return resolve(readlinkSync(`/proc/${pid}/cwd`)) === resolve(process.cwd());
   } catch {
     return false;
   }

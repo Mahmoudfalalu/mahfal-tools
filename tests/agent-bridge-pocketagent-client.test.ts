@@ -23,15 +23,19 @@ describe("PocketAgentRelayClient", () => {
     const result = await client.createJob({
       kind: "diagnose",
       workspace: "mahfal-tools",
-      payload: {}
+      payload: {},
+      agent_id: "agent-1",
+      deviceToken: "d".repeat(64)
     });
 
     expect(result.job.id).toBe("job-1");
     expect(requestUrl).toBe("https://relay.example/functions/v1/agent-relay/jobs");
     expect(new Headers(requestInit?.headers).get("authorization"))
       .toBe("Bearer pocketagent-secret-token");
+    expect(new Headers(requestInit?.headers).get("x-mahfal-device-token"))
+      .toBe("d".repeat(64));
     expect(JSON.parse(String(requestInit?.body))).toEqual({
-      kind: "diagnose", workspace: "mahfal-tools", payload: {}
+      kind: "diagnose", workspace: "mahfal-tools", payload: {}, agent_id: "agent-1"
     });
   });
 

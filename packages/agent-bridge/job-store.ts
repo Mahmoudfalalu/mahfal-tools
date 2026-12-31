@@ -26,6 +26,9 @@ export interface EnqueueJobInput {
   kind: JobKind;
   workspace: AgentWorkspace;
   payload: Record<string, unknown>;
+  deviceId?: string;
+  agentId?: string;
+  registryWorkspaceId?: string;
 }
 
 export interface AgentJob {
@@ -39,6 +42,9 @@ export interface AgentJob {
   leaseUntil: string | null;
   error: string | null;
   result: Record<string, unknown> | null;
+  deviceId: string | null;
+  agentId: string | null;
+  registryWorkspaceId: string | null;
 }
 
 export interface AgentApproval {
@@ -100,7 +106,12 @@ function asJob(row: Record<string, unknown> | undefined): AgentJob | null {
     error: row.error === null ? null : String(row.error),
     result: row.result_json === null || row.result_json === undefined
       ? null
-      : JSON.parse(String(row.result_json)) as Record<string, unknown>
+      : JSON.parse(String(row.result_json)) as Record<string, unknown>,
+    deviceId: row.device_id == null ? null : String(row.device_id),
+    agentId: row.agent_id == null ? null : String(row.agent_id),
+    registryWorkspaceId: row.registry_workspace_id == null
+      ? null
+      : String(row.registry_workspace_id)
   };
 }
 
@@ -183,6 +194,18 @@ export class AgentJobStore {
     if (!columns.some(column => column.name === "result_json")) {
       this.db.exec("ALTER TABLE agent_jobs ADD COLUMN result_json TEXT;");
     }
+    // Nullable ownership columns keep pre-existing local jobs compatible.
+    const migratedColumns = this.db.prepare("PRAGMA table_info(agent_jobs)")
+      .all() as Array<Record<string, unknown>>;
+    if (!migratedColumns.some(column => column.name === "device_id")) {
+      this.db.exec("ALTER TABLE agent_jobs ADD COLUMN device_id TEXT;");
+    }
+    if (!migratedColumns.some(column => column.name === "agent_id")) {
+      this.db.exec("ALTER TABLE agent_jobs ADD COLUMN agent_id TEXT;");
+    }
+    if (!migratedColumns.some(column => column.name === "registry_workspace_id")) {
+      this.db.exec("ALTER TABLE agent_jobs ADD COLUMN registry_workspace_id TEXT;");
+    }
   }
 
   private audit(jobId: string | null, event: string, details: object): void {
@@ -194,16 +217,33 @@ export class AgentJobStore {
   enqueueJob(input: EnqueueJobInput): AgentJob {
     if (!JOB_KINDS.has(input.kind)) throw new Error("Unsupported job kind.");
     if (!WORKSPACES.has(input.workspace)) throw new Error("Unsupported workspace.");
+    const ownership = [input.deviceId, input.agentId, input.registryWorkspaceId];
+    const hasOwnership = ownership.some(value => value !== undefined);
+    if (hasOwnership && ownership.some(value =>
+      typeof value !== "string" || !value.trim() || value.length > 160
+    )) {
+      throw new Error("Device-backed jobs require complete valid ownership metadata.");
+    }
     const payload = encodeObject(input.payload, 64 * 1024);
     const id = randomUUID();
     const now = new Date().toISOString();
 
     this.db.prepare(`
       INSERT INTO agent_jobs
-        (id,kind,workspace,payload,status,created_at,updated_at,error)
-      VALUES(?,?,?,?,?,?,?,NULL)
-    `).run(id, input.kind, input.workspace, payload, "queued", now, now);
-    this.audit(id, "job_queued", { kind: input.kind, workspace: input.workspace });
+        (id,kind,workspace,payload,status,created_at,updated_at,error,
+         device_id,agent_id,registry_workspace_id)
+      VALUES(?,?,?,?,?,?,?,NULL,?,?,?)
+    `).run(
+      id, input.kind, input.workspace, payload, "queued", now, now,
+      hasOwnership ? input.deviceId! : null,
+      hasOwnership ? input.agentId! : null,
+      hasOwnership ? input.registryWorkspaceId! : null
+    );
+    this.audit(id, "job_queued", {
+      kind: input.kind,
+      workspace: input.workspace,
+      deviceBacked: hasOwnership
+    });
     return this.getJob(id)!;
   }
 
