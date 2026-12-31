@@ -82,6 +82,11 @@ export class RemoteAgentRelayClient {
     return result.job ?? null;
   }
 
+  async authorize(jobId: string): Promise<boolean> {
+    const result = await this.post<{ authorized: boolean }>("/worker/authorize", { job_id: jobId });
+    return result.authorized === true;
+  }
+
   async heartbeat(jobId: string): Promise<void> {
     await this.post("/worker/heartbeat", { job_id: jobId });
   }
