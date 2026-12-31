@@ -12,6 +12,7 @@ import { homedir } from "node:os";
 import { dirname, resolve } from "node:path";
 import { AgentJobStore } from "./job-store.js";
 import { AgentBridgeWorker } from "./worker.js";
+import { DeviceRegistry } from "./device-registry.js";
 
 interface WorkerLock {
   pid: number;
@@ -154,13 +155,15 @@ export async function runAgentBridgeService(): Promise<void> {
     } catch { /* Preserve an unexpected lock file for manual inspection. */ }
     throw error;
   }
-  const worker = new AgentBridgeWorker(store);
+  const registry = new DeviceRegistry();
+  const worker = new AgentBridgeWorker(store, undefined, { registry });
   let stopping = false;
 
   const shutdown = () => {
     if (stopping) return;
     stopping = true;
     void worker.stop().finally(() => {
+      registry.close();
       store.close();
       try {
         const current = readLock(lockPath);
@@ -179,6 +182,7 @@ export async function runAgentBridgeService(): Promise<void> {
     process.removeListener("SIGINT", shutdown);
     process.removeListener("SIGTERM", shutdown);
     if (!stopping) {
+      registry.close();
       store.close();
       const current = readLock(lockPath);
       if (current?.token === lock.token) unlinkSync(lockPath);
