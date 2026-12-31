@@ -1,4 +1,5 @@
 import { spawn } from "node:child_process";
+import { readFileSync } from "node:fs";
 import { once } from "node:events";
 import { setTimeout as delay } from "node:timers/promises";
 import { describe, expect, it } from "vitest";
@@ -96,6 +97,11 @@ describe("Agent Bridge process-tree cancellation", () => {
     let output = "";
     const childPid = await new Promise<number>((resolve, reject) => {
       const timer = setTimeout(() => reject(new Error("Child process did not start.")), 5_000);
+      if (!parent.stdout) {
+        clearTimeout(timer);
+        reject(new Error("Parent process output stream is unavailable."));
+        return;
+      }
       parent.stdout.setEncoding("utf8");
       parent.stdout.on("data", (chunk: string) => {
         output += chunk;
@@ -121,10 +127,13 @@ describe("Agent Bridge process-tree cancellation", () => {
     let descendantAlive = true;
     for (let attempt = 0; attempt < 30; attempt += 1) {
       try {
-        process.kill(childPid, 0);
+        const stat = readFileSync(`/proc/${childPid}/stat`, "utf8");
+        const state = stat.slice(stat.lastIndexOf(")") + 2, stat.lastIndexOf(")") + 3);
+        descendantAlive = state !== "Z";
+        if (!descendantAlive) break;
         await delay(50);
       } catch (error) {
-        if ((error as NodeJS.ErrnoException).code === "ESRCH") {
+        if ((error as NodeJS.ErrnoException).code === "ENOENT") {
           descendantAlive = false;
           break;
         }
