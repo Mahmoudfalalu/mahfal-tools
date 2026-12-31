@@ -35,7 +35,7 @@ The local SQLite Agent Bridge remains independent. Local-only jobs use the local
 - Hosted job submission requires the PocketAgent credential plus a separate device token in `x-mahfal-device-token`, and an `agent_id`.
 - Supabase hashes device tokens, verifies the owner, active device, registered workspace, and agent scope, then derives `device_id`, `agent_id`, and `registry_workspace_id` server-side. Caller-supplied ownership identifiers are never trusted.
 - The Edge Function revalidates current hosted device/workspace/grant state after claim and before returning a device-backed job to the worker. Revoked or invalid jobs are failed closed.
-- The remote worker also revalidates ownership against the local DeviceRegistry before dispatch. Hosted authorization is not considered fully end-to-end until the hosted/local registry identity contract is explicitly provisioned and tested; the current two registries are separate and must not be assumed synchronized.
+- Immediately before dispatch, the remote worker calls `POST /worker/authorize`; the Edge Function checks the current hosted device, workspace, agent grant, and active worker lease. The remote worker does not rely on or require the local SQLite registry for hosted jobs.
 - Device tokens are never stored in relay jobs or sent to the worker.
 - Leases prevent a stale worker from completing a job after its lease expires.
 - Payloads and results are limited to 64 KiB; approval details to 8 KiB.
@@ -72,6 +72,7 @@ PocketAgent routes:
 Worker routes:
 
 - `POST /worker/claim`
+- `POST /worker/authorize` — body `{"job_id":"..."}`; revalidate current authorization and the worker's active lease before dispatch.
 - `POST /worker/heartbeat` — body `{"job_id":"..." }`
 - `POST /worker/complete` — body `{"job_id":"...","result":{...}}`
 - `POST /worker/fail` — body `{"job_id":"...","error":"...","result":{...}}`
@@ -86,7 +87,6 @@ Set these environment variables in a private local environment file; never commi
 - `MAHFAL_AGENT_RELAY_URL` — project URL, without the function path.
 - `MAHFAL_AGENT_RELAY_API_KEY` — Supabase publishable or legacy anon key.
 - `MAHFAL_AGENT_RELAY_WORKER_TOKEN` — worker-only relay credential.
-- `MAHFAL_AGENT_DB` — optional shared SQLite path for the local API/device registry and remote worker; use the same path as the local Agent Bridge.
 
 Start with:
 
