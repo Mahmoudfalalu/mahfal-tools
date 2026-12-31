@@ -32,6 +32,9 @@ The local SQLite Agent Bridge remains independent and unchanged. The remote work
 - Database queue operations run through restricted service-role RPCs.
 - Jobs are limited to inspect, edit, test, build, and diagnose in the two approved workspaces.
 - The worker reuses the existing fixed dispatcher. Payloads are never treated as shell commands.
+- Every remote job must include `device_id`, `agent_id`, and `registry_workspace_id`; the Termux worker checks all three against its local DeviceRegistry before dispatch and fails closed if metadata is absent, partial, revoked, or out of scope.
+- The PocketAgent relay must persist and return those three ownership fields unchanged on `/worker/claim`. Existing relay deployments that omit them are intentionally incompatible until their queue schema and Edge Function are updated.
+- The remote worker opens the same local `MAHFAL_AGENT_DB` used by the local API and worker. Device tokens are not sent to or stored by the remote relay.
 - Leases prevent a stale worker from completing a job after its lease expires.
 - Payloads and results are limited to 64 KiB; approval details to 8 KiB.
 - Best-effort per-function-instance rate limits: 60 requests/minute for PocketAgent and 180 requests/minute for the worker. These are abuse controls, not a globally coordinated quota.
@@ -49,7 +52,7 @@ Health:
 
 PocketAgent routes:
 
-- `POST /jobs` — enqueue a fixed job kind and workspace.
+- `POST /jobs` — enqueue a fixed job kind and workspace. Include `device_id`, `agent_id`, and `registry_workspace_id` in the JSON body.
 - `GET /jobs?limit=20` — list jobs created by this PocketAgent credential.
 - `GET /jobs/:id` — read the job and its approvals.
 - `POST /approvals/:approvalId/decision` — body `{"decision":"approved"}` or `{"decision":"rejected"}`.
@@ -71,6 +74,7 @@ Set these environment variables in a private local environment file; never commi
 - `MAHFAL_AGENT_RELAY_URL` — project URL, without the function path.
 - `MAHFAL_AGENT_RELAY_API_KEY` — Supabase publishable or legacy anon key.
 - `MAHFAL_AGENT_RELAY_WORKER_TOKEN` — worker-only relay credential.
+- `MAHFAL_AGENT_DB` — optional shared SQLite path for the local API/device registry and remote worker; use the same path as the local Agent Bridge.
 
 Start with:
 
