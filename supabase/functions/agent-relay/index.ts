@@ -25,8 +25,8 @@ try {
   // Legacy anon key remains supported when the new key map is unavailable.
 }
 
-if (!SUPABASE_URL || !SERVICE_KEY) {
-  throw new Error("Relay database environment is not configured.");
+if (!SUPABASE_URL || !SERVICE_KEY || API_KEYS.size === 0) {
+  throw new Error("Relay database or publishable API-key environment is not configured.");
 }
 
 const db = createClient(SUPABASE_URL, SERVICE_KEY, {
@@ -138,7 +138,7 @@ Deno.serve(async (req: Request) => {
 
   // Supabase's publishable key is an application identifier, not the relay credential.
   // The separate bearer token below is the actual PocketAgent/worker authorization.
-  if (API_KEYS.size > 0 && !API_KEYS.has(req.headers.get("apikey") ?? "")) {
+  if (!API_KEYS.has(req.headers.get("apikey") ?? "")) {
     return reply(401, { error: "A valid Supabase publishable API key is required." });
   }
 
