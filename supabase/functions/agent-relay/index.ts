@@ -438,6 +438,23 @@ Deno.serve(async (req: Request) => {
       if (!checkRate(actor)) return reply(429, { error: "Rate limit exceeded; retry later." });
       const body = await readJson(req);
       if (!body || typeof body.job_id !== "string") return reply(400, { error: "job_id is required." });
+      // A heartbeat is also an authorization checkpoint. Do not extend a
+      // hosted job's lease after its device, owner credential, workspace, or
+      // agent grant has been revoked.
+      const { data: authorized, error: authError } = await db.rpc("validate_relay_job_authorization", {
+        p_job_id: body.job_id, p_worker_id: actor.id
+      });
+      if (authError) return reply(500, { error: "Could not validate job authorization." });
+      if (authorized !== true) {
+        await db.rpc("finish_relay_job", {
+          p_job_id: body.job_id,
+          p_worker_id: actor.id,
+          p_result: { authorization_revoked: true },
+          p_error: "Device or agent authorization was revoked during execution."
+        });
+        await audit(actor, "job_stopped_authorization", body.job_id, {});
+        return reply(409, { error: "Job authorization was revoked." });
+      }
       const { data, error } = await db.rpc("heartbeat_relay_job", {
         p_job_id: body.job_id, p_worker_id: actor.id, p_lease_seconds: 60
       });
