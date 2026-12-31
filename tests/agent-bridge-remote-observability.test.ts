@@ -2,6 +2,10 @@ import { mkdtempSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
+
+vi.mock("../packages/core/workspaces.js", () => ({
+  getWorkspaceRoot: () => "/virtual/mahfal-tools"
+}));
 import type { RemoteAgentRelayClient, RemoteRelayJob } from "../packages/agent-bridge/remote-client.js";
 import { RemoteAgentBridgeWorker } from "../packages/agent-bridge/remote-worker.js";
 import type { DeviceRegistry } from "../packages/agent-bridge/device-registry.js";
