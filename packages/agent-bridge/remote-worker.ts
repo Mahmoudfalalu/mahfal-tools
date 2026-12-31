@@ -52,7 +52,10 @@ function toAgentJob(job: RemoteRelayJob): AgentJob {
     updatedAt: job.updated_at,
     leaseUntil: job.lease_until,
     error: job.error,
-    result: job.result
+    result: job.result,
+    deviceId: job.device_id ?? null,
+    agentId: job.agent_id ?? null,
+    registryWorkspaceId: job.registry_workspace_id ?? null
   };
 }
 
