@@ -78,6 +78,28 @@ describe("AgentBridgeWorker", () => {
     expect(await worker.runOnce()).toBe(false);
   });
 
+
+  it("fails device-backed jobs closed when no registry is configured", async () => {
+    const job = store.enqueueJob({
+      kind: "inspect",
+      workspace: "mahfal-tools",
+      payload: { file_path: "README.md" },
+      deviceId: "device-1",
+      agentId: "agent-1",
+      registryWorkspaceId: "workspace-1"
+    });
+    let dispatched = false;
+    const worker = new AgentBridgeWorker(store, async () => {
+      dispatched = true;
+      return {};
+    });
+
+    expect(await worker.runOnce()).toBe(true);
+    expect(dispatched).toBe(false);
+    expect(store.getJob(job.id)?.status).toBe("failed");
+    expect(store.getJob(job.id)?.result?.authorization_denied).toBe(true);
+  });
+
   it("validates worker timing configuration", () => {
     expect(() => new AgentBridgeWorker(store, async () => ({}), {
       leaseMs: 5_000,
