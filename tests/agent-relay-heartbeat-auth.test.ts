@@ -94,3 +94,30 @@ describe("hosted device lifecycle transaction contract", () => {
     expect(migration).toContain("device, credential, workspace, then grant locks");
   });
 });
+
+
+describe("hosted agent grant lifecycle transaction contract", () => {
+  it("uses transactional RPCs for grant creation and revocation", () => {
+    const source = readFileSync(
+      join(process.cwd(), "supabase/functions/agent-relay/index.ts"),
+      "utf8"
+    );
+    expect(source).toContain('db.rpc("grant_relay_agent_access"');
+    expect(source).toContain('db.rpc("revoke_relay_agent_access"');
+    expect(source).not.toContain('.from("relay_agent_grants").upsert(');
+    expect(source).not.toContain('.from("relay_agent_grants").update(');
+  });
+
+  it("serializes grant lifecycle operations using the established lock order", () => {
+    const migration = readFileSync(
+      join(process.cwd(), "supabase/migrations/20261231150000_transactional_agent_grant_lifecycle.sql"),
+      "utf8"
+    );
+    for (const fn of ["grant_relay_agent_access", "revoke_relay_agent_access"]) {
+      expect(migration).toContain(`function public.${fn}(`);
+      expect(migration).toContain(`grant execute on function public.${fn}`);
+    }
+    expect(migration).toMatch(/relay_devices d[\\s\\S]*?for update;[\\s\\S]*?relay_credentials c[\\s\\S]*?for share;[\\s\\S]*?relay_device_workspaces w[\\s\\S]*?for update;/i);
+    expect(migration).toContain("from public, anon, authenticated");
+  });
+});
