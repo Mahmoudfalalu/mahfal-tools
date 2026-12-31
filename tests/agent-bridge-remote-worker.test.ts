@@ -6,6 +6,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 vi.mock("../packages/core/workspaces.js", () => ({
   getWorkspaceRoot: () => "/virtual/mahfal-tools"
 }));
+import type { AgentJob } from "../packages/agent-bridge/job-store.js";
 import type { RemoteAgentRelayClient, RemoteRelayJob } from "../packages/agent-bridge/remote-client.js";
 import { RemoteAgentBridgeWorker } from "../packages/agent-bridge/remote-worker.js";
 
@@ -66,7 +67,7 @@ describe("RemoteAgentBridgeWorker", () => {
       id: job.id,
       status: "running",
       workspace: "mahfal-tools"
-    }));
+    }), expect.any(AbortSignal));
     expect(client.complete).toHaveBeenCalledWith(job.id, {
       summary: "healthy", exit_code: 0
     });
@@ -111,6 +112,35 @@ describe("RemoteAgentBridgeWorker", () => {
     expect(client.fail).toHaveBeenCalledWith(
       job.id, "test failure", { exit_code: 2, stderr: "test failure" }
     );
+  });
+
+  it("aborts an in-flight dispatcher when an authorization heartbeat is rejected", async () => {
+    const client = fakeClient({
+      heartbeat: vi.fn().mockRejectedValue(new Error("Job authorization was revoked."))
+    });
+    let receivedSignal: AbortSignal | undefined;
+    const dispatcher = vi.fn((_job: AgentJob, signal?: AbortSignal) =>
+      new Promise(resolve => {
+        receivedSignal = signal;
+        if (signal?.aborted) {
+          resolve({ exit_code: 130, stderr: "cancelled" });
+          return;
+        }
+        signal?.addEventListener("abort", () => {
+          resolve({ exit_code: 130, stderr: "cancelled" });
+        }, { once: true });
+      })
+    );
+    const worker = new RemoteAgentBridgeWorker(
+      client,
+      dispatcher,
+      { heartbeatIntervalMs: 1_000, statusPath: temporaryStatusPath() }
+    );
+
+    expect(await worker.runOnce()).toBe(true);
+    expect(receivedSignal?.aborted).toBe(true);
+    expect(client.complete).not.toHaveBeenCalled();
+    expect(client.fail).not.toHaveBeenCalled();
   });
 
   it("fails closed when hosted authorization is denied", async () => {
