@@ -5,7 +5,6 @@ vi.mock("../packages/core/workspaces.js", () => ({
 }));
 import type { RemoteAgentRelayClient, RemoteRelayJob } from "../packages/agent-bridge/remote-client.js";
 import { RemoteAgentBridgeWorker } from "../packages/agent-bridge/remote-worker.js";
-import type { DeviceRegistry } from "../packages/agent-bridge/device-registry.js";
 
 const job: RemoteRelayJob = {
   id: "8b6d88d4-fab4-49e9-8a4d-2c8dc9c8f08d",
@@ -24,23 +23,10 @@ const job: RemoteRelayJob = {
   attempts: 1
 };
 
-function fakeRegistry(overrides: Record<string, unknown> = {}) {
-  return {
-    getDevice: vi.fn().mockReturnValue({ id: "device-1", status: "active" }),
-    getWorkspace: vi.fn().mockReturnValue({
-      id: "workspace-1",
-      deviceId: "device-1",
-      status: "active",
-      rootPath: "/virtual/mahfal-tools"
-    }),
-    authorizeAgent: vi.fn().mockReturnValue(true),
-    ...overrides
-  } as unknown as DeviceRegistry;
-}
-
 function fakeClient(overrides: Record<string, unknown> = {}) {
   return {
     claim: vi.fn().mockResolvedValue(job),
+    authorize: vi.fn().mockResolvedValue(true),
     heartbeat: vi.fn().mockResolvedValue(undefined),
     complete: vi.fn().mockResolvedValue(undefined),
     fail: vi.fn().mockResolvedValue(undefined),
@@ -52,9 +38,7 @@ describe("RemoteAgentBridgeWorker", () => {
   it("claims, dispatches, and persists a successful remote result", async () => {
     const client = fakeClient();
     const dispatcher = vi.fn().mockResolvedValue({ summary: "healthy", exit_code: 0 });
-    const worker = new RemoteAgentBridgeWorker(client, dispatcher, {
-      registry: fakeRegistry()
-    });
+    const worker = new RemoteAgentBridgeWorker(client, dispatcher);
 
     expect(await worker.runOnce()).toBe(true);
     expect(dispatcher).toHaveBeenCalledWith(expect.objectContaining({
@@ -81,7 +65,6 @@ describe("RemoteAgentBridgeWorker", () => {
     const worker = new RemoteAgentBridgeWorker(
       client,
       async () => { throw new Error("dispatch denied"); },
-      { registry: fakeRegistry() }
     );
 
     expect(await worker.runOnce()).toBe(true);
@@ -104,8 +87,8 @@ describe("RemoteAgentBridgeWorker", () => {
     );
   });
 
-  it("fails closed when no local device registry is configured", async () => {
-    const client = fakeClient();
+  it("fails closed when hosted authorization is denied", async () => {
+    const client = fakeClient({ authorize: vi.fn().mockResolvedValue(false) });
     const dispatcher = vi.fn().mockResolvedValue({});
     const worker = new RemoteAgentBridgeWorker(client, dispatcher);
 
@@ -128,9 +111,7 @@ describe("RemoteAgentBridgeWorker", () => {
       })
     });
     const dispatcher = vi.fn().mockResolvedValue({});
-    const worker = new RemoteAgentBridgeWorker(client, dispatcher, {
-      registry: fakeRegistry()
-    });
+    const worker = new RemoteAgentBridgeWorker(client, dispatcher);
 
     expect(await worker.runOnce()).toBe(true);
     expect(dispatcher).not.toHaveBeenCalled();
@@ -141,30 +122,10 @@ describe("RemoteAgentBridgeWorker", () => {
     );
   });
 
-  it("fails closed when the device has been revoked", async () => {
-    const client = fakeClient();
+  it("fails closed when hosted authorization cannot be checked", async () => {
+    const client = fakeClient({ authorize: vi.fn().mockRejectedValue(new Error("relay unavailable")) });
     const dispatcher = vi.fn().mockResolvedValue({});
-    const registry = fakeRegistry({
-      getDevice: vi.fn().mockReturnValue({ id: "device-1", status: "revoked" })
-    });
-    const worker = new RemoteAgentBridgeWorker(client, dispatcher, { registry });
-
-    expect(await worker.runOnce()).toBe(true);
-    expect(dispatcher).not.toHaveBeenCalled();
-    expect(client.fail).toHaveBeenCalledWith(
-      job.id,
-      expect.stringContaining("authorization"),
-      { authorization_denied: true }
-    );
-  });
-
-  it("fails closed when the agent grant has been revoked", async () => {
-    const client = fakeClient();
-    const dispatcher = vi.fn().mockResolvedValue({});
-    const registry = fakeRegistry({
-      authorizeAgent: vi.fn().mockReturnValue(false)
-    });
-    const worker = new RemoteAgentBridgeWorker(client, dispatcher, { registry });
+    const worker = new RemoteAgentBridgeWorker(client, dispatcher);
 
     expect(await worker.runOnce()).toBe(true);
     expect(dispatcher).not.toHaveBeenCalled();
