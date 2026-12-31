@@ -183,8 +183,15 @@ export class RemoteAgentBridgeWorker {
     if (completeOwnership) {
       try {
         authorized = await this.client.authorize(job.id);
-      } catch {
-        authorized = false;
+      } catch (error) {
+        const message = sanitizeRemoteWorkerError(error);
+        this.updateStatus({
+          state: "degraded",
+          lastError: message,
+          consecutiveFailures: this.status.consecutiveFailures + 1,
+          totalFailures: this.status.totalFailures + 1
+        });
+        throw error;
       }
     }
     if (!authorized) {
