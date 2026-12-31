@@ -20,7 +20,7 @@ Termux remote worker
    +---- existing workspace allowlist
 ```
 
-The local SQLite Agent Bridge remains independent and unchanged. The remote worker is a separate process and polls outbound HTTPS requests.
+The local SQLite Agent Bridge remains independent. Local-only jobs use the local SQLite DeviceRegistry; hosted relay jobs use the Supabase authorization registry. The two registries share the same scope and fixed-workspace policy but are not implicitly synchronized. The remote worker is a separate process and polls outbound HTTPS requests.
 
 ## Security boundaries
 
@@ -32,13 +32,19 @@ The local SQLite Agent Bridge remains independent and unchanged. The remote work
 - Database queue operations run through restricted service-role RPCs.
 - Jobs are limited to inspect, edit, test, build, and diagnose in the two approved workspaces.
 - The worker reuses the existing fixed dispatcher. Payloads are never treated as shell commands.
-- Every remote job must include `device_id`, `agent_id`, and `registry_workspace_id`; the Termux worker checks all three against its local DeviceRegistry before dispatch and fails closed if metadata is absent, partial, revoked, or out of scope.
-- The PocketAgent relay must persist and return those three ownership fields unchanged on `/worker/claim`. Existing relay deployments that omit them are intentionally incompatible until their queue schema and Edge Function are updated.
-- The remote worker opens the same local `MAHFAL_AGENT_DB` used by the local API and worker. Device tokens are not sent to or stored by the remote relay.
+- Hosted job submission requires the PocketAgent credential plus a separate device token in `x-mahfal-device-token`, and an `agent_id`.
+- Supabase hashes device tokens, verifies the owner, active device, registered workspace, and agent scope, then derives `device_id`, `agent_id`, and `registry_workspace_id` server-side. Caller-supplied ownership identifiers are never trusted.
+- The Edge Function revalidates current hosted device/workspace/grant state after claim and before returning a device-backed job to the worker. Revoked or invalid jobs are failed closed.
+- The remote worker also revalidates ownership against the local DeviceRegistry before dispatch. Hosted authorization is not considered fully end-to-end until the hosted/local registry identity contract is explicitly provisioned and tested; the current two registries are separate and must not be assumed synchronized.
+- Device tokens are never stored in relay jobs or sent to the worker.
 - Leases prevent a stale worker from completing a job after its lease expires.
 - Payloads and results are limited to 64 KiB; approval details to 8 KiB.
 - Best-effort per-function-instance rate limits: 60 requests/minute for PocketAgent and 180 requests/minute for the worker. These are abuse controls, not a globally coordinated quota.
 - Destructive actions remain approval-gated. A pending approval pauses the job until PocketAgent approves or rejects it.
+
+## Hosted database migration
+
+The additive migration `supabase/migrations/20261231100000_hosted_device_authorization.sql` creates hosted device, workspace, grant, and pairing tables; adds nullable ownership fields to the queue for legacy compatibility; and installs service-role-only authorization/revalidation RPCs. Apply it before deploying the updated Edge Function. Do not run the migration manually more than once.
 
 ## Edge Function
 
@@ -52,7 +58,13 @@ Health:
 
 PocketAgent routes:
 
-- `POST /jobs` — enqueue a fixed job kind and workspace. Include `device_id`, `agent_id`, and `registry_workspace_id` in the JSON body.
+- `POST /devices/pairing-requests` — create a 10-minute, single-use pairing challenge; body `{"label":"Termux device"}`.
+- `POST /devices/pair` — consume a challenge; body `{"challenge":"..."}`. Returns a device token once; store it in the device's private secret store.
+- `GET /devices` — list owned devices without exposing token hashes.
+- `POST /devices/:id/workspaces` — register `mahfal-tools` or `mahfal-ai`.
+- `POST /devices/:id/grants` — grant an `agent_id` a set of `read`, `diagnose`, `write`, `test`, or `build` scopes for a registered workspace.
+- `POST /devices/:id/workspaces/:workspaceId/revoke`, `POST /devices/:id/grants/:grantId/revoke`, and `POST /devices/:id/revoke` — revoke access.
+- `POST /jobs` — enqueue a fixed job kind and workspace. Requires `x-mahfal-device-token` and JSON `agent_id`; ownership metadata is derived server-side.
 - `GET /jobs?limit=20` — list jobs created by this PocketAgent credential.
 - `GET /jobs/:id` — read the job and its approvals.
 - `POST /approvals/:approvalId/decision` — body `{"decision":"approved"}` or `{"decision":"rejected"}`.
