@@ -81,6 +81,19 @@ security definer
 set search_path = ''
 as $function$
 begin
+  -- A missing, expired, or differently owned lease is not an authorization
+  -- revocation and must not be finalized by this worker.
+  if not exists (
+    select 1
+    from public.relay_jobs j
+    where j.id = p_job_id
+      and j.status = 'running'
+      and j.lease_owner = p_worker_id
+      and j.lease_until > now()
+  ) then
+    return;
+  end if;
+
   if not coalesce(
     public.validate_relay_job_authorization(p_job_id, p_worker_id),
     false
