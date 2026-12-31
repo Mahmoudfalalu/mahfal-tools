@@ -23,7 +23,10 @@ describe("PocketAgentRelayClient", () => {
     const result = await client.createJob({
       kind: "diagnose",
       workspace: "mahfal-tools",
-      payload: {}
+      payload: {},
+      device_id: "device-1",
+      agent_id: "agent-1",
+      registry_workspace_id: "workspace-1"
     });
 
     expect(result.job.id).toBe("job-1");
@@ -31,7 +34,8 @@ describe("PocketAgentRelayClient", () => {
     expect(new Headers(requestInit?.headers).get("authorization"))
       .toBe("Bearer pocketagent-secret-token");
     expect(JSON.parse(String(requestInit?.body))).toEqual({
-      kind: "diagnose", workspace: "mahfal-tools", payload: {}
+      kind: "diagnose", workspace: "mahfal-tools", payload: {},
+      device_id: "device-1", agent_id: "agent-1", registry_workspace_id: "workspace-1"
     });
   });
 
