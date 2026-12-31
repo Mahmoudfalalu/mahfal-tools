@@ -67,7 +67,7 @@ describe("MAHFAL Agent Relay MCP tools", () => {
     });
   });
 
-  it("rejects path traversal and unexpected payload fields before enqueue", async () => {
+  it("rejects path traversal, invalid workspace operations, and unexpected payload fields before enqueue", async () => {
     const { registered, calls } = setup();
     const tool = registered.get("mahfal_agent_submit_job")!;
     await expect(tool.handler({
@@ -75,6 +75,11 @@ describe("MAHFAL Agent Relay MCP tools", () => {
       workspace: "mahfal-tools",
       payload: { file_path: "../.env" }
     })).rejects.toThrow(/permitted relative file_path/);
+    await expect(tool.handler({
+      kind: "build",
+      workspace: "mahfal-ai",
+      payload: {}
+    })).rejects.toThrow(/restricted to the mahfal-tools workspace/);
     await expect(tool.handler({
       kind: "diagnose",
       workspace: "mahfal-tools",
