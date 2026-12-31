@@ -38,7 +38,7 @@ const headers = {
   "cache-control": "no-store",
   "access-control-allow-origin": "*",
   "access-control-allow-methods": "GET, POST, OPTIONS",
-  "access-control-allow-headers": "authorization, apikey, content-type"
+  "access-control-allow-headers": "authorization, apikey, content-type, x-mahfal-device-token"
 };
 
 function reply(status: number, body: Record<string, unknown>) {
