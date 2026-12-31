@@ -11,7 +11,7 @@ security definer
 set search_path = ''
 as $function$
 begin
-  if jsonb_typeof(p_result) <> 'object' then
+  if p_result is null or jsonb_typeof(p_result) <> 'object' then
     raise exception 'Result must be a JSON object';
   end if;
 
