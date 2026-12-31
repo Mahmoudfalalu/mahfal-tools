@@ -37,6 +37,9 @@ The local SQLite Agent Bridge remains independent. Local-only jobs use the local
 - The Edge Function revalidates current hosted device/workspace/grant state after claim and before returning a device-backed job to the worker. Revoked or invalid jobs are failed closed.
 - Immediately before dispatch, the remote worker calls `POST /worker/authorize`; the Edge Function checks the current hosted device, workspace, agent grant, and active worker lease. The remote worker does not rely on or require the local SQLite registry for hosted jobs.
 - Device tokens are never stored in relay jobs or sent to the worker.
+- Authorization validation locks device, owner credential, workspace, and grant rows in a fixed order. Workspace registration/reactivation and revocation use matching transactional RPCs to avoid lock-order inversion.
+- Pairing challenge consumption and device insertion run in one database transaction; a failed insert does not burn the challenge.
+- Lease loss aborts the npm command's isolated process group on POSIX and terminates the process tree on Windows; remaining group descendants are cleaned up when the command exits.
 - Leases prevent a stale worker from completing a job after its lease expires.
 - Payloads and results are limited to 64 KiB; approval details to 8 KiB.
 - Best-effort per-function-instance rate limits: 60 requests/minute for PocketAgent and 180 requests/minute for the worker. These are abuse controls, not a globally coordinated quota.
@@ -72,8 +75,7 @@ PocketAgent routes:
 Worker routes:
 
 - `POST /worker/claim`
-- `POST /worker/authorize` — body `{"job_id":"..."}`; revalidate device, workspace, agent grant, and active worker lease before dispatch.
-- `POST /worker/authorize` — body `{"job_id":"..."}`; revalidate current authorization and the worker's active lease before dispatch.
+- `POST /worker/authorize` — body `{"job_id":"..."}`; revalidate current device, workspace, agent grant, and active worker lease before dispatch.
 - `POST /worker/heartbeat` — body `{"job_id":"..." }`
 - `POST /worker/complete` — body `{"job_id":"...","result":{...}}`
 - `POST /worker/fail` — body `{"job_id":"...","error":"...","result":{...}}`
