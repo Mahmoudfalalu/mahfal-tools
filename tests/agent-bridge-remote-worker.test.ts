@@ -27,7 +27,6 @@ function fakeClient(overrides: Record<string, unknown> = {}) {
   return {
     claim: vi.fn().mockResolvedValue(job),
     authorize: vi.fn().mockResolvedValue(true),
-    authorize: vi.fn().mockResolvedValue(true),
     heartbeat: vi.fn().mockResolvedValue(undefined),
     complete: vi.fn().mockResolvedValue(undefined),
     fail: vi.fn().mockResolvedValue(undefined),
