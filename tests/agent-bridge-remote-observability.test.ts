@@ -154,7 +154,7 @@ describe("remote worker diagnostics", () => {
     const worker = new RemoteAgentBridgeWorker(
       client,
       async () => { throw new Error("test runner crashed"); },
-      { statusPath: path }
+      { statusPath: path, registry: mockRegistry() }
     );
 
     await expect(worker.runOnce()).resolves.toBe(true);
@@ -177,7 +177,7 @@ describe("remote worker diagnostics", () => {
     const worker = new RemoteAgentBridgeWorker(
       client,
       async () => ({ exit_code: 2, stderr: "unit tests failed" }),
-      { statusPath: path }
+      { statusPath: path, registry: mockRegistry() }
     );
 
     await expect(worker.runOnce()).resolves.toBe(true);
@@ -200,7 +200,7 @@ describe("remote worker diagnostics", () => {
       complete: vi.fn(),
       fail: vi.fn()
     } as unknown as RemoteAgentRelayClient;
-    const worker = new RemoteAgentBridgeWorker(client, undefined, { statusPath: path });
+    const worker = new RemoteAgentBridgeWorker(client, undefined, { statusPath: path, registry: mockRegistry() });
 
     await expect(worker.runOnce()).rejects.toThrow("relay unavailable");
 
@@ -220,7 +220,7 @@ describe("remote worker diagnostics", () => {
       complete: vi.fn(),
       fail: vi.fn()
     } as unknown as RemoteAgentRelayClient;
-    const worker = new RemoteAgentBridgeWorker(client, undefined, { statusPath: path });
+    const worker = new RemoteAgentBridgeWorker(client, undefined, { statusPath: path, registry: mockRegistry() });
 
     await expect(worker.runOnce()).rejects.toThrow(
       "Relay returned a malformed or unsupported job."
