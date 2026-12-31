@@ -10,7 +10,7 @@ export interface AgentBridgeWorkerOptions {
   registry?: DeviceRegistry;
 }
 
-export type AgentJobDispatcher = (job: AgentJob) => Promise<unknown>;
+export type AgentJobDispatcher = (job: AgentJob, signal?: AbortSignal) => Promise<unknown>;
 
 const DEFAULTS = {
   pollIntervalMs: 1_000,
@@ -96,18 +96,45 @@ export class AgentBridgeWorker {
     }
 
     let leaseLost = false;
+    let authorizationRevoked = false;
+    const abortController = new AbortController();
     const heartbeat = setInterval(() => {
+      if (leaseLost) return;
       try {
+        if (hasOwnership && (
+          !completeOwnership ||
+          this.registry === undefined ||
+          !revalidateQueuedDeviceJob(this.registry, {
+            deviceId: job.deviceId!,
+            agentId: job.agentId!,
+            workspaceId: job.registryWorkspaceId!,
+            workspace: job.workspace,
+            jobKind: job.kind
+          })
+        )) {
+          authorizationRevoked = true;
+          leaseLost = true;
+          abortController.abort();
+          try {
+            this.store.failJob(job.id,
+              "Device authorization was revoked while the job was running.",
+              { authorization_denied: true });
+          } catch {
+            // The lease may already have been lost; never finalize stale work.
+          }
+          return;
+        }
         this.store.heartbeatJob(job.id, this.leaseMs);
       } catch {
         leaseLost = true;
+        abortController.abort();
       }
     }, this.heartbeatIntervalMs);
 
     try {
-      const rawResult = await this.dispatcher(job);
+      const rawResult = await this.dispatcher(job, abortController.signal);
       const result = resultObject(rawResult);
-      if (leaseLost) return true;
+      if (leaseLost || abortController.signal.aborted) return true;
 
       if (typeof result.exit_code === "number" && result.exit_code !== 0) {
         const detail = String(result.stderr ?? result.stdout ?? "Operation failed.");
@@ -116,7 +143,7 @@ export class AgentBridgeWorker {
         this.store.completeJob(job.id, result);
       }
     } catch (error) {
-      if (!leaseLost) {
+      if (!leaseLost && !authorizationRevoked) {
         try {
           this.store.failJob(job.id, errorMessage(error), {
             dispatch_error: errorMessage(error)
