@@ -203,4 +203,4 @@ $function$;
 revoke all on function public.authorize_relay_device_job(uuid, text, text, text, text) from public, anon, authenticated;
 revoke all on function public.validate_relay_job_authorization(uuid, uuid) from public, anon, authenticated;
 grant execute on function public.authorize_relay_device_job(uuid, text, text, text, text) to service_role;
-grant execute on function public.validate_relay_job_authorization(uuid) to service_role;
+grant execute on function public.validate_relay_job_authorization(uuid, uuid) to service_role;
