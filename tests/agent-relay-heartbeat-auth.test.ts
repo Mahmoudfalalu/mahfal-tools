@@ -17,7 +17,7 @@ describe("hosted Agent Relay authorization heartbeat contract", () => {
       join(process.cwd(), "supabase/migrations/20261231121500_authorized_relay_job_heartbeat.sql"),
       "utf8"
     );
-    expect(migration).toMatch(/for share of d, c, w, g/i);
+    expect(migration).toMatch(/from public\.relay_devices d[\s\S]*?for share;[\s\S]*?from public\.relay_credentials c[\s\S]*?for share;[\s\S]*?from public\.relay_device_workspaces w[\s\S]*?for share;[\s\S]*?from public\.relay_agent_grants g[\s\S]*?for share;/i);
     expect(migration).toContain("public.validate_relay_job_authorization(p_job_id, p_worker_id)");
     expect(migration).toContain("public.heartbeat_relay_job(");
     expect(migration).toContain("public.finish_relay_job(");
@@ -37,5 +37,42 @@ describe("hosted Agent Relay authorization heartbeat contract", () => {
     expect(migration).toContain("public.validate_relay_job_authorization(p_job_id, p_worker_id)");
     expect(migration).toContain("public.finish_relay_job(p_job_id, p_worker_id, p_result, null)");
     expect(migration).toContain("authorization_revoked");
+  });
+});
+
+describe("hosted device lifecycle transaction contract", () => {
+  it("uses an atomic pairing RPC rather than consuming the challenge before insertion", () => {
+    const source = readFileSync(
+      join(process.cwd(), "supabase/functions/agent-relay/index.ts"),
+      "utf8"
+    );
+    expect(source).toContain('db.rpc("pair_relay_device"');
+    expect(source).not.toMatch(/from\("relay_pairing_requests"\)[\s\S]{0,400}update\(\{ consumed_at:/);
+  });
+
+  it("serializes workspace registration and revocation through database RPCs", () => {
+    const source = readFileSync(
+      join(process.cwd(), "supabase/functions/agent-relay/index.ts"),
+      "utf8"
+    );
+    expect(source).toContain('db.rpc("register_relay_device_workspace"');
+    expect(source).toContain('db.rpc("revoke_relay_device_workspace"');
+    expect(source).not.toContain('update({ revoked_at: new Date().toISOString() })\n        .eq("device_workspace_id"');
+  });
+
+  it("defines service-role-only lifecycle RPCs with a fixed lock order", () => {
+    const migration = readFileSync(
+      join(process.cwd(), "supabase/migrations/20261231121500_authorized_relay_job_heartbeat.sql"),
+      "utf8"
+    );
+    for (const fn of [
+      "pair_relay_device",
+      "register_relay_device_workspace",
+      "revoke_relay_device_workspace"
+    ]) {
+      expect(migration).toContain(`function public.${fn}(`);
+      expect(migration).toContain(`grant execute on function public.${fn}`);
+    }
+    expect(migration).toContain("device, credential, workspace, then grant locks");
   });
 });
