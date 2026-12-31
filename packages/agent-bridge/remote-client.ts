@@ -9,6 +9,10 @@ export interface RemoteRelayJob {
   lease_until: string | null;
   error: string | null;
   result: Record<string, unknown> | null;
+  /** Optional for compatibility with relay deployments predating device authorization. */
+  device_id?: string | null;
+  agent_id?: string | null;
+  registry_workspace_id?: string | null;
   attempts: number;
 }
 
