@@ -465,14 +465,26 @@ Deno.serve(async (req: Request) => {
       if (failure && (typeof body.error !== "string" || !body.error.trim())) {
         return reply(400, { error: "A failure message is required." });
       }
-      const { data, error } = await db.rpc("finish_relay_job", {
-        p_job_id: body.job_id,
-        p_worker_id: actor.id,
-        p_result: result,
-        p_error: failure ? String(body.error).slice(0, 1000) : null
-      });
-      if (error || !data?.length) return reply(409, { error: "Job lease was lost or job could not be finalized." });
-      await audit(actor, failure ? "job_failed" : "job_completed", body.job_id);
+      const { data, error } = failure
+        ? await db.rpc("finish_relay_job", {
+            p_job_id: body.job_id,
+            p_worker_id: actor.id,
+            p_result: result,
+            p_error: String(body.error).slice(0, 1000)
+          })
+        : await db.rpc("authorized_complete_relay_job", {
+            p_job_id: body.job_id,
+            p_worker_id: actor.id,
+            p_result: result
+          });
+      if (error || !data?.length) return reply(409, { error: "Job lease was lost, authorization was revoked, or the job could not be finalized." });
+      const authorizationRevoked = data[0].status === "failed"
+        && data[0].result?.authorization_revoked === true;
+      await audit(
+        actor,
+        authorizationRevoked ? "job_completion_denied_authorization" : failure ? "job_failed" : "job_completed",
+        body.job_id
+      );
       return reply(200, { job: data[0] });
     }
 
