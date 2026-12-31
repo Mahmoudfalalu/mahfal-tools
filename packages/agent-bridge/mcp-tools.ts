@@ -3,12 +3,9 @@ import { homedir } from "node:os";
 import { resolve } from "node:path";
 import { z } from "zod";
 import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
-import { PocketAgentRelayClient } from "./pocketagent-client.js";
+import { PocketAgentRelayClient, type CreateRemoteAgentJob } from "./pocketagent-client.js";
 
-type RelayClient = Pick<
-  PocketAgentRelayClient,
-  "createJob" | "listJobs" | "getJob" | "listDevices" | "decideApproval"
->;
+type RelayCreateInput = Omit<CreateRemoteAgentJob, "deviceToken">;\ntype RelayClient = {\n  createJob(input: RelayCreateInput): ReturnType<PocketAgentRelayClient["createJob"]>;\n  listJobs(limit?: number): ReturnType<PocketAgentRelayClient["listJobs"]>;\n  getJob(id: string): ReturnType<PocketAgentRelayClient["getJob"]>;\n  listDevices(): ReturnType<PocketAgentRelayClient["listDevices"]>;\n  decideApproval(id: string, decision: "approved" | "rejected"): ReturnType<PocketAgentRelayClient["decideApproval"]>;\n};
 
 type ToolRegistrar = Pick<McpServer, "registerTool">;
 
@@ -140,7 +137,7 @@ export function registerAgentRelayTools(
         workspace,
         payload,
         agent_id: AGENT_ID
-      } as Parameters<PocketAgentRelayClient["createJob"]>[0]);
+      });
       return result(response);
     }
   );
