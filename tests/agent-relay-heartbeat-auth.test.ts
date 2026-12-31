@@ -117,7 +117,7 @@ describe("hosted agent grant lifecycle transaction contract", () => {
       expect(migration).toContain(`function public.${fn}(`);
       expect(migration).toContain(`grant execute on function public.${fn}`);
     }
-    expect(migration).toMatch(/relay_devices d[\\s\\S]*?for update;[\\s\\S]*?relay_credentials c[\\s\\S]*?for share;[\\s\\S]*?relay_device_workspaces w[\\s\\S]*?for update;/i);
+    expect(migration).toMatch(/relay_devices d[\s\S]*?for update;[\s\S]*?relay_credentials c[\s\S]*?for share;[\s\S]*?relay_device_workspaces w[\s\S]*?for update;/i);
     expect(migration).toContain("from public, anon, authenticated");
   });
 });
