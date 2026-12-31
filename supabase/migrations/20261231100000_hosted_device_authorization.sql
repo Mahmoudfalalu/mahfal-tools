@@ -53,9 +53,9 @@ create table if not exists public.relay_pairing_requests (
 
 alter table public.relay_jobs
   add constraint relay_jobs_device_id_fkey
-    foreign key (device_id) references public.relay_devices(id) on delete set null,
+    foreign key (device_id) references public.relay_devices(id) on delete restrict,
   add constraint relay_jobs_registry_workspace_id_fkey
-    foreign key (registry_workspace_id) references public.relay_device_workspaces(id) on delete set null,
+    foreign key (registry_workspace_id) references public.relay_device_workspaces(id) on delete restrict,
   add constraint relay_jobs_device_ownership_complete
     check (
       (device_id is null and agent_id is null and registry_workspace_id is null)
