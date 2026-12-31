@@ -177,7 +177,14 @@ Deno.serve(async (req: Request) => {
         p_device_token_hash: await sha256(deviceToken)
       });
       const device = pairedDevices?.[0];
-      if (error || !device) return reply(409, { error: "Pairing challenge is invalid, expired, already used, or device registration failed." });
+      if (error) {
+        return reply(error.code === "42501" ? 409 : 500, {
+          error: error.code === "42501"
+            ? "Pairing challenge is invalid, expired, or already used."
+            : "Could not register device."
+        });
+      }
+      if (!device) return reply(500, { error: "Could not register device." });
       await audit(actor, "device_paired", null, { device_id: device.id });
       return reply(201, { device, device_token: deviceToken });
     }
@@ -205,7 +212,12 @@ Deno.serve(async (req: Request) => {
         p_workspace: body.workspace
       });
       const data = workspaces?.[0];
-      if (error || !data) return reply(404, { error: "Active device not found or workspace registration failed." });
+      if (error) return reply(error.code === "42501" ? 404 : 500, {
+        error: error.code === "42501"
+          ? "Active device not found or owner credential is revoked."
+          : "Could not register workspace."
+      });
+      if (!data) return reply(500, { error: "Could not register workspace." });
       await audit(actor, "device_workspace_registered", null, { device_id: parts[1], workspace: body.workspace });
       return reply(200, { workspace: data });
     }
