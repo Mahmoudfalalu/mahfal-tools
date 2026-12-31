@@ -104,6 +104,20 @@ describe("RemoteAgentBridgeWorker", () => {
     );
   });
 
+  it("fails closed when no local device registry is configured", async () => {
+    const client = fakeClient();
+    const dispatcher = vi.fn().mockResolvedValue({});
+    const worker = new RemoteAgentBridgeWorker(client, dispatcher);
+
+    expect(await worker.runOnce()).toBe(true);
+    expect(dispatcher).not.toHaveBeenCalled();
+    expect(client.fail).toHaveBeenCalledWith(
+      job.id,
+      expect.stringContaining("authorization"),
+      { authorization_denied: true }
+    );
+  });
+
   it("fails closed when remote ownership metadata is absent", async () => {
     const client = fakeClient({
       claim: vi.fn().mockResolvedValue({
