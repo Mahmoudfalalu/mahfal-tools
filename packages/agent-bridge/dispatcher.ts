@@ -271,6 +271,9 @@ async function runNpm(
       }, (error, stdout, stderr) => {
         clearTimeout(timeout);
         signal?.removeEventListener("abort", onAbort);
+        // npm may exit while a script leaves descendants running with stdio
+        // redirected. Clean up any remaining members of the isolated group.
+        terminateProcessTree(child);
         if (error) {
           const failure = error as NodeJS.ErrnoException & {
             stdout?: string;
