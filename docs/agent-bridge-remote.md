@@ -47,7 +47,7 @@ The local SQLite Agent Bridge remains independent. Local-only jobs use the local
 
 ## Hosted database migration
 
-`supabase/migrations/20261231090620_hosted_device_authorization.sql` creates hosted device, workspace, grant, and pairing tables; adds nullable ownership fields to the queue for legacy compatibility; and installs service-role-only authorization/revalidation RPCs. `supabase/migrations/20261231090729_bind_job_owner_during_revalidation.sql` binds revalidation to the active owner credential and worker lease. Both are additive and have been applied to the connected project.
+`supabase/migrations/20261231090620_hosted_device_authorization.sql` creates hosted device, workspace, grant, and pairing tables; adds nullable ownership fields to the queue for legacy compatibility; and installs service-role-only authorization/revalidation RPCs. `supabase/migrations/20261231090729_bind_job_owner_during_revalidation.sql` binds revalidation to the active owner credential and worker lease. Both were applied to the connected project before this PR's latest security-review changes. The newer authorization heartbeat/completion and transactional device-lifecycle RPCs in `20261231121500_authorized_relay_job_heartbeat.sql` and `20261231133000_authorized_relay_job_completion.sql` are pending and must be applied before deploying the matching Edge Function.
 
 ## Edge Function
 
