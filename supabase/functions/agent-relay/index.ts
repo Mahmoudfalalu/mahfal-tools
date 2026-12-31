@@ -192,6 +192,7 @@ Deno.serve(async (req: Request) => {
     if (req.method === "GET" && parts.length === 1 && parts[0] === "devices") {
       const actor = await authenticate(req, "pocketagent");
       if (!actor) return reply(401, { error: "Unauthorized." });
+      if (!checkRate(actor)) return reply(429, { error: "Rate limit exceeded; retry later." });
       const { data, error } = await db.from("relay_devices")
         .select("id,label,created_at,last_used_at,revoked_at")
         .eq("owner_credential_id", actor.id).order("created_at", { ascending: false });
@@ -202,6 +203,7 @@ Deno.serve(async (req: Request) => {
     if (req.method === "POST" && parts.length === 3 && parts[0] === "devices" && parts[2] === "workspaces") {
       const actor = await authenticate(req, "pocketagent");
       if (!actor) return reply(401, { error: "Unauthorized." });
+      if (!checkRate(actor)) return reply(429, { error: "Rate limit exceeded; retry later." });
       const body = await readJson(req);
       if (!body || !["mahfal-tools", "mahfal-ai"].includes(String(body.workspace))) {
         return reply(400, { error: "A supported workspace is required." });
@@ -225,6 +227,7 @@ Deno.serve(async (req: Request) => {
     if (req.method === "POST" && parts.length === 3 && parts[0] === "devices" && parts[2] === "grants") {
       const actor = await authenticate(req, "pocketagent");
       if (!actor) return reply(401, { error: "Unauthorized." });
+      if (!checkRate(actor)) return reply(429, { error: "Rate limit exceeded; retry later." });
       const body = await readJson(req);
       const scopes = body?.scopes;
       const allowedScopes = ["read", "diagnose", "write", "test", "build"];
@@ -260,6 +263,7 @@ Deno.serve(async (req: Request) => {
     if (req.method === "POST" && parts.length === 5 && parts[0] === "devices" && parts[2] === "workspaces" && parts[4] === "revoke") {
       const actor = await authenticate(req, "pocketagent");
       if (!actor) return reply(401, { error: "Unauthorized." });
+      if (!checkRate(actor)) return reply(429, { error: "Rate limit exceeded; retry later." });
       const { data: revoked, error } = await db.rpc("revoke_relay_device_workspace", {
         p_owner_credential_id: actor.id,
         p_device_id: parts[1],
@@ -274,6 +278,7 @@ Deno.serve(async (req: Request) => {
     if (req.method === "POST" && parts.length === 5 && parts[0] === "devices" && parts[2] === "grants" && parts[4] === "revoke") {
       const actor = await authenticate(req, "pocketagent");
       if (!actor) return reply(401, { error: "Unauthorized." });
+      if (!checkRate(actor)) return reply(429, { error: "Rate limit exceeded; retry later." });
       const { data: revoked, error } = await db.rpc("revoke_relay_agent_access", {
         p_owner_credential_id: actor.id,
         p_device_id: parts[1],
@@ -288,6 +293,7 @@ Deno.serve(async (req: Request) => {
     if (req.method === "POST" && parts.length === 3 && parts[0] === "devices" && parts[2] === "revoke") {
       const actor = await authenticate(req, "pocketagent");
       if (!actor) return reply(401, { error: "Unauthorized." });
+      if (!checkRate(actor)) return reply(429, { error: "Rate limit exceeded; retry later." });
       const { data, error } = await db.from("relay_devices").update({ revoked_at: new Date().toISOString() })
         .eq("id", parts[1]).eq("owner_credential_id", actor.id).is("revoked_at", null)
         .select("id").maybeSingle();
