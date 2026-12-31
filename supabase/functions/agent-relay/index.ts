@@ -389,7 +389,7 @@ Deno.serve(async (req: Request) => {
       if (error) return reply(500, { error: "Could not claim a job." });
       let job = data?.[0] ?? null;
       if (job?.device_id) {
-        const { data: authorized, error: authError } = await db.rpc("validate_relay_job_authorization", { p_job_id: job.id });
+        const { data: authorized, error: authError } = await db.rpc("validate_relay_job_authorization", { p_job_id: job.id, p_worker_id: actor.id });
         if (authError || authorized !== true) {
           await db.rpc("finish_relay_job", {
             p_job_id: job.id, p_worker_id: actor.id, p_result: {},
@@ -401,6 +401,19 @@ Deno.serve(async (req: Request) => {
       }
       if (job) await audit(actor, "job_claimed", job.id, { attempt: job.attempts });
       return reply(200, { job });
+    }
+
+    if (req.method === "POST" && parts.length === 2 && parts[0] === "worker" && parts[1] === "authorize") {
+      const actor = await authenticate(req, "worker");
+      if (!actor) return reply(401, { error: "Unauthorized." });
+      if (!checkRate(actor)) return reply(429, { error: "Rate limit exceeded; retry later." });
+      const body = await readJson(req);
+      if (!body || typeof body.job_id !== "string") return reply(400, { error: "job_id is required." });
+      const { data, error } = await db.rpc("validate_relay_job_authorization", {
+        p_job_id: body.job_id, p_worker_id: actor.id
+      });
+      if (error) return reply(500, { error: "Could not validate job authorization." });
+      return reply(200, { authorized: data === true });
     }
 
     if (req.method === "POST" && parts.length === 2 && parts[0] === "worker" && parts[1] === "heartbeat") {
