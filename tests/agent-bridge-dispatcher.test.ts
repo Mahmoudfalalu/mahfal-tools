@@ -44,7 +44,11 @@ describe("Agent Bridge dispatcher validation", () => {
       createdAt: new Date().toISOString(),
       updatedAt: new Date().toISOString(),
       leaseUntil: null,
-      error: null
+      error: null,
+      result: null,
+      deviceId: null,
+      agentId: null,
+      registryWorkspaceId: null
     } as AgentJob;
     await expect(dispatchAgentJob(job)).rejects.toThrow(
       "Only a claimed running job can be dispatched."
@@ -62,7 +66,10 @@ describe("Agent Bridge dispatcher validation", () => {
       updatedAt: new Date().toISOString(),
       leaseUntil: null,
       error: null,
-      result: null
+      result: null,
+      deviceId: null,
+      agentId: null,
+      registryWorkspaceId: null
     } as AgentJob;
     await expect(dispatchAgentJob(job)).rejects.toThrow(
       "Test suite must be all or agent-bridge."
