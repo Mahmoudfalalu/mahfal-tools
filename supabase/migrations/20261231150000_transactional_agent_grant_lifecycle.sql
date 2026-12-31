@@ -28,11 +28,11 @@ begin
      or p_agent_id is null or p_agent_id !~ '^[A-Za-z0-9][A-Za-z0-9._:-]{0,119}$'
      or p_scopes is null or cardinality(p_scopes) < 1 or cardinality(p_scopes) > 5
      or exists (
-       select 1 from unnest(p_scopes) as scope
-       where scope not in ('read', 'diagnose', 'write', 'test', 'build')
+       select 1 from unnest(p_scopes) as requested(scope)
+       where requested.scope not in ('read', 'diagnose', 'write', 'test', 'build')
      )
      or cardinality(p_scopes) <> (
-       select count(distinct scope) from unnest(p_scopes) as scope
+       select count(distinct requested.scope) from unnest(p_scopes) as requested(scope)
      ) then
     raise exception 'Invalid agent grant' using errcode = '22023';
   end if;
