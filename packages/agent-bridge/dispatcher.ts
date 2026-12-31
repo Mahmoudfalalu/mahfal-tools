@@ -251,41 +251,86 @@ async function runNpm(
   try {
     const result = await new Promise<{ stdout: string; stderr: string }>((resolve, reject) => {
       let timedOut = false;
+      let stdout = "";
+      let stderr = "";
+      let outputBytes = 0;
+      let settled = false;
       let child: ChildProcess;
+
+      const append = (current: string, chunk: Buffer | string) => {
+        const value = Buffer.isBuffer(chunk) ? chunk.toString("utf8") : chunk;
+        const remaining = Math.max(0, MAX_BUFFER - outputBytes);
+        const accepted = Buffer.from(value, "utf8").subarray(0, remaining).toString("utf8");
+        outputBytes += Buffer.byteLength(accepted, "utf8");
+        return current + accepted;
+      };
+      const cleanup = () => {
+        clearTimeout(timeout);
+        signal?.removeEventListener("abort", onAbort);
+      };
       const onAbort = () => terminateProcessTree(child);
+      const finishError = (error: Error) => {
+        if (settled) return;
+        settled = true;
+        cleanup();
+        const failure = error as NodeJS.ErrnoException & {
+          stdout?: string;
+          stderr?: string;
+        };
+        failure.stdout = stdout;
+        failure.stderr = stderr;
+        if (timedOut) failure.message = "Command timed out.";
+        reject(failure);
+      };
       const timeout = setTimeout(() => {
         timedOut = true;
         terminateProcessTree(child);
       }, COMMAND_TIMEOUT_MS);
       timeout.unref();
 
-      child = execFile("npm", args, {
+      child = spawn("npm", args, {
         cwd,
         env,
-        maxBuffer: MAX_BUFFER,
-        encoding: "utf8",
-        signal,
-        // On POSIX this gives the command its own process group. Windows
-        // process-tree termination is handled by terminateProcessTree().
-        detached: process.platform !== "win32"
-      }, (error, stdout, stderr) => {
-        clearTimeout(timeout);
-        signal?.removeEventListener("abort", onAbort);
+        detached: process.platform !== "win32",
+        stdio: ["ignore", "pipe", "pipe"],
+        windowsHide: true
+      });
+
+      child.stdout?.on("data", (chunk: Buffer) => {
+        stdout = append(stdout, chunk);
+      });
+      child.stderr?.on("data", (chunk: Buffer) => {
+        stderr = append(stderr, chunk);
+      });
+      child.once("error", error => finishError(error));
+      child.once("close", (code, closeSignal) => {
         // npm may exit while a script leaves descendants running with stdio
         // redirected. Clean up any remaining members of the isolated group.
         terminateProcessTree(child);
-        if (error) {
-          const failure = error as NodeJS.ErrnoException & {
+        if (settled) return;
+        if (signal?.aborted) {
+          finishError(new Error("Command aborted."));
+          return;
+        }
+        if (timedOut) {
+          finishError(new Error("Command timed out."));
+          return;
+        }
+        if (code === 0) {
+          settled = true;
+          cleanup();
+          resolve({ stdout, stderr });
+          return;
+        }
+        const error = new Error(closeSignal
+          ? `Command terminated by ${closeSignal}.`
+          : `Command exited with code ${code ?? 1}.`) as NodeJS.ErrnoException & {
+            code?: number | string;
             stdout?: string;
             stderr?: string;
           };
-          failure.stdout = String(stdout ?? "");
-          failure.stderr = String(stderr ?? "");
-          if (timedOut) failure.message = "Command timed out.";
-          reject(failure);
-        } else {
-          resolve({ stdout: String(stdout ?? ""), stderr: String(stderr ?? "") });
-        }
+        error.code = code ?? 1;
+        finishError(error);
       });
 
       if (signal?.aborted) {
@@ -313,7 +358,6 @@ async function runNpm(
     };
   }
 }
-
 /**
  * Executes only fixed, reviewed operations. Job payloads are never interpreted
  * as executable commands or passed to a shell.
