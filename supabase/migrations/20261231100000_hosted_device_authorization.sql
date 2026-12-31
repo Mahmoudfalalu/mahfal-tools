@@ -111,8 +111,8 @@ begin
   if required_scope is null then
     raise exception 'Unsupported job kind' using errcode = '22023';
   end if;
-  if p_workspace not in ('mahfal-tools', 'mahfal-ai')
-     or p_agent_id is null
+  if p_workspace is null or p_workspace not in ('mahfal-tools', 'mahfal-ai')
+     or p_device_token_hash is null or p_agent_id is null
      or char_length(trim(p_agent_id)) not between 1 and 128
      or p_device_token_hash !~ '^[0-9a-f]{64}$' then
     raise exception 'Invalid device job authorization request' using errcode = '22023';
