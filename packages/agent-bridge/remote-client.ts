@@ -9,7 +9,7 @@ export interface RemoteRelayJob {
   lease_until: string | null;
   error: string | null;
   result: Record<string, unknown> | null;
-  /** Required ownership metadata; checked against the worker-local device registry. */
+  /** Required ownership metadata; revalidated against the hosted authorization registry. */
   device_id: string;
   agent_id: string;
   registry_workspace_id: string;
