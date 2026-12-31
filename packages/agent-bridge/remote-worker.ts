@@ -17,7 +17,7 @@ export interface RemoteAgentBridgeWorkerOptions {
   statusPath?: string;
 }
 
-export type RemoteAgentJobDispatcher = (job: AgentJob) => Promise<unknown>;
+export type RemoteAgentJobDispatcher = (job: AgentJob, signal?: AbortSignal) => Promise<unknown>;
 
 const DEFAULTS = {
   pollIntervalMs: 5_000,
@@ -212,6 +212,7 @@ export class RemoteAgentBridgeWorker {
 
     let leaseLost = false;
     let heartbeatRunning = false;
+    const abortController = new AbortController();
     let jobOutcome: "completed" | "failed" | "lease_lost" = "completed";
     let jobError: string | null = null;
 
@@ -227,6 +228,7 @@ export class RemoteAgentBridgeWorker {
         })
         .catch(error => {
           leaseLost = true;
+          abortController.abort();
           const message = sanitizeRemoteWorkerError(error);
           this.updateStatus({
             state: "degraded",
@@ -241,7 +243,7 @@ export class RemoteAgentBridgeWorker {
     }, this.heartbeatIntervalMs);
 
     try {
-      const result = resultObject(await this.dispatcher(job));
+      const result = resultObject(await this.dispatcher(job, abortController.signal));
       if (leaseLost) {
         jobOutcome = "lease_lost";
       } else if (typeof result.exit_code === "number" && result.exit_code !== 0) {
