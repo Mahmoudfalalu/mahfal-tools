@@ -5,7 +5,6 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import type { RemoteAgentRelayClient, RemoteRelayJob } from "../packages/agent-bridge/remote-client.js";
 import { RemoteAgentBridgeWorker } from "../packages/agent-bridge/remote-worker.js";
 import type { DeviceRegistry } from "../packages/agent-bridge/device-registry.js";
-import { getWorkspaceRoot } from "../packages/core/workspaces.js";
 import {
   readRemoteWorkerStatus,
   sanitizeRemoteWorkerError,
@@ -79,7 +78,7 @@ function mockRegistry() {
       id: "workspace-1",
       deviceId: "device-1",
       status: "active",
-      rootPath: getWorkspaceRoot("mahfal-tools")
+      rootPath: "/virtual/mahfal-tools"
     }),
     authorizeAgent: vi.fn().mockReturnValue(true)
   } as unknown as DeviceRegistry;
