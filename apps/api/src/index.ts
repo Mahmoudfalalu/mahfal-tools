@@ -4,6 +4,9 @@ import { timingSafeEqual } from "node:crypto";
 import { getTool, listTools } from "../../../packages/core/registry.js";
 import { runTool } from "../../../packages/core/runner.js";
 import { ToolError } from "../../../packages/core/types.js";
+import { DeviceRegistry, type WorkspaceScope } from "../../../packages/agent-bridge/device-registry.js";
+import { AgentJobStore, type AgentWorkspace, type JobKind } from "../../../packages/agent-bridge/job-store.js";
+import { authorizeDeviceJob } from "../../../packages/agent-bridge/device-authorization.js";
 
 export const app = express();
 
@@ -72,6 +75,154 @@ function requireApiToken(
 
   next();
 }
+
+
+function bridgeError(res: express.Response, error: unknown, status = 400) {
+  return res.status(status).json({
+    error: {
+      code: "AGENT_BRIDGE_REQUEST_REJECTED",
+      message: error instanceof Error ? error.message : "Agent Bridge request rejected."
+    }
+  });
+}
+
+// Pairing and management operations are protected by the server API token.
+// Device tokens are returned only by the one-time pairing response.
+app.post("/api/agent-bridge/pairing-requests", requireApiToken, (req, res) => {
+  const registry = new DeviceRegistry();
+  try {
+    const pairing = registry.createPairingRequest({
+      deviceName: req.body?.deviceName,
+      platform: req.body?.platform
+    });
+    return res.status(201).json(pairing);
+  } catch (error) {
+    return bridgeError(res, error);
+  } finally {
+    registry.close();
+  }
+});
+
+app.post("/api/agent-bridge/pair", requireApiToken, (req, res) => {
+  const registry = new DeviceRegistry();
+  try {
+    const paired = registry.pairDevice(req.body?.code);
+    return res.status(201).json(paired);
+  } catch (error) {
+    return bridgeError(res, error, 401);
+  } finally {
+    registry.close();
+  }
+});
+
+app.get("/api/agent-bridge/devices", requireApiToken, (_req, res) => {
+  const registry = new DeviceRegistry();
+  try {
+    return res.json({ devices: registry.listDevices() });
+  } finally {
+    registry.close();
+  }
+});
+
+app.post("/api/agent-bridge/workspaces", requireApiToken, (req, res) => {
+  const registry = new DeviceRegistry();
+  try {
+    const workspace = registry.registerWorkspace({
+      deviceId: req.body?.deviceId,
+      name: req.body?.name,
+      rootPath: req.body?.rootPath
+    });
+    return res.status(201).json({ workspace });
+  } catch (error) {
+    return bridgeError(res, error);
+  } finally {
+    registry.close();
+  }
+});
+
+app.post("/api/agent-bridge/agent-grants", requireApiToken, (req, res) => {
+  const registry = new DeviceRegistry();
+  try {
+    const grantId = registry.grantAgentAccess({
+      agentId: req.body?.agentId,
+      workspaceId: req.body?.workspaceId,
+      scopes: req.body?.scopes as WorkspaceScope[]
+    });
+    return res.status(201).json({ grantId });
+  } catch (error) {
+    return bridgeError(res, error);
+  } finally {
+    registry.close();
+  }
+});
+
+app.post("/api/agent-bridge/jobs", requireApiToken, (req, res) => {
+  const body = req.body;
+  if (!body || typeof body !== "object" || Array.isArray(body) ||
+      !["mahfal-tools", "mahfal-ai"].includes(body.workspace)) {
+    return bridgeError(res, new Error("Invalid job request."));
+  }
+  const registry = new DeviceRegistry();
+  const store = new AgentJobStore();
+  try {
+    const authorization = authorizeDeviceJob(registry, {
+      deviceId: body.deviceId,
+      deviceToken: body.deviceToken,
+      agentId: body.agentId,
+      workspaceId: body.workspaceId,
+      jobKind: body.kind as JobKind,
+      workspace: body.workspace as AgentWorkspace
+    });
+    const job = store.enqueueJob({
+      kind: body.kind as JobKind,
+      workspace: body.workspace as AgentWorkspace,
+      payload: body.payload,
+      deviceId: authorization.device.id,
+      agentId: authorization.agentId,
+      registryWorkspaceId: authorization.workspace.id
+    });
+    return res.status(202).json({ job });
+  } catch (error) {
+    return bridgeError(res, error, 403);
+  } finally {
+    store.close();
+    registry.close();
+  }
+});
+
+app.post("/api/agent-bridge/devices/:deviceId/revoke", requireApiToken, (req, res) => {
+  const registry = new DeviceRegistry();
+  try {
+    return res.json({ device: registry.revokeDevice(req.params.deviceId as string) });
+  } catch (error) {
+    return bridgeError(res, error);
+  } finally {
+    registry.close();
+  }
+});
+
+app.post("/api/agent-bridge/workspaces/:workspaceId/revoke", requireApiToken, (req, res) => {
+  const registry = new DeviceRegistry();
+  try {
+    return res.json({ workspace: registry.revokeWorkspace(req.params.workspaceId as string) });
+  } catch (error) {
+    return bridgeError(res, error);
+  } finally {
+    registry.close();
+  }
+});
+
+app.post("/api/agent-bridge/agent-grants/revoke", requireApiToken, (req, res) => {
+  const registry = new DeviceRegistry();
+  try {
+    registry.revokeAgentAccess(req.body?.agentId, req.body?.workspaceId);
+    return res.status(204).end();
+  } catch (error) {
+    return bridgeError(res, error);
+  } finally {
+    registry.close();
+  }
+});
 
 app.get("/api/tools", requireApiToken, (_req, res) => {
   res.json({ tools: listTools() });
