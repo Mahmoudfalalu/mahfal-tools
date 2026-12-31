@@ -49,6 +49,11 @@ function objectBody(value: unknown): value is Record<string, unknown> {
   return value !== null && typeof value === "object" && !Array.isArray(value);
 }
 
+function randomSecret(): string {
+  const bytes = crypto.getRandomValues(new Uint8Array(32));
+  return Array.from(bytes).map((part) => part.toString(16).padStart(2, "0")).join("");
+}
+
 async function sha256(value: string): Promise<string> {
   const bytes = new TextEncoder().encode(value);
   const digest = await crypto.subtle.digest("SHA-256", bytes);
@@ -138,6 +143,116 @@ Deno.serve(async (req: Request) => {
   }
 
   try {
+    if (req.method === "POST" && parts.length === 2 && parts[0] === "devices" && parts[1] === "pairing-requests") {
+      const actor = await authenticate(req, "pocketagent");
+      if (!actor) return reply(401, { error: "Unauthorized." });
+      if (!checkRate(actor)) return reply(429, { error: "Rate limit exceeded; retry later." });
+      const body = await readJson(req);
+      const label = typeof body?.label === "string" ? body.label.trim() : "";
+      if (!label || label.length > 80) return reply(400, { error: "A device label between 1 and 80 characters is required." });
+      const challenge = randomSecret();
+      const expiresAt = new Date(Date.now() + 10 * 60_000).toISOString();
+      const { data, error } = await db.from("relay_pairing_requests").insert({
+        owner_credential_id: actor.id, challenge_hash: await sha256(challenge),
+        label, expires_at: expiresAt
+      }).select("id,expires_at").single();
+      if (error || !data) return reply(500, { error: "Could not create pairing request." });
+      await audit(actor, "device_pairing_requested", null, { pairing_request_id: data.id });
+      return reply(201, { pairing_request_id: data.id, challenge, expires_at: data.expires_at });
+    }
+
+    if (req.method === "POST" && parts.length === 2 && parts[0] === "devices" && parts[1] === "pair") {
+      const actor = await authenticate(req, "pocketagent");
+      if (!actor) return reply(401, { error: "Unauthorized." });
+      if (!checkRate(actor)) return reply(429, { error: "Rate limit exceeded; retry later." });
+      const body = await readJson(req);
+      if (!body || typeof body.challenge !== "string" || body.challenge.length !== 64) {
+        return reply(400, { error: "A valid pairing challenge is required." });
+      }
+      const challengeHash = await sha256(body.challenge);
+      const now = new Date().toISOString();
+      const { data: pairing, error: pairingError } = await db.from("relay_pairing_requests")
+        .update({ consumed_at: now })
+        .eq("owner_credential_id", actor.id).eq("challenge_hash", challengeHash)
+        .is("consumed_at", null).gt("expires_at", now)
+        .select("id,label").maybeSingle();
+      if (pairingError || !pairing) return reply(409, { error: "Pairing challenge is invalid, expired, or already used." });
+      const deviceToken = randomSecret();
+      const { data: device, error } = await db.from("relay_devices").insert({
+        owner_credential_id: actor.id, label: pairing.label, token_hash: await sha256(deviceToken)
+      }).select("id,label,created_at").single();
+      if (error || !device) return reply(500, { error: "Could not register device." });
+      await audit(actor, "device_paired", null, { device_id: device.id });
+      return reply(201, { device, device_token: deviceToken });
+    }
+
+    if (req.method === "GET" && parts.length === 1 && parts[0] === "devices") {
+      const actor = await authenticate(req, "pocketagent");
+      if (!actor) return reply(401, { error: "Unauthorized." });
+      const { data, error } = await db.from("relay_devices")
+        .select("id,label,created_at,last_used_at,revoked_at")
+        .eq("owner_credential_id", actor.id).order("created_at", { ascending: false });
+      if (error) return reply(500, { error: "Could not list devices." });
+      return reply(200, { devices: data ?? [] });
+    }
+
+    if (req.method === "POST" && parts.length === 3 && parts[0] === "devices" && parts[2] === "workspaces") {
+      const actor = await authenticate(req, "pocketagent");
+      if (!actor) return reply(401, { error: "Unauthorized." });
+      const body = await readJson(req);
+      if (!body || !["mahfal-tools", "mahfal-ai"].includes(String(body.workspace))) {
+        return reply(400, { error: "A supported workspace is required." });
+      }
+      const { data: device } = await db.from("relay_devices").select("id")
+        .eq("id", parts[1]).eq("owner_credential_id", actor.id).is("revoked_at", null).maybeSingle();
+      if (!device) return reply(404, { error: "Active device not found." });
+      const { data, error } = await db.from("relay_device_workspaces").upsert({
+        device_id: device.id, workspace: body.workspace, revoked_at: null
+      }, { onConflict: "device_id,workspace" }).select("id,device_id,workspace,created_at").single();
+      if (error || !data) return reply(500, { error: "Could not register workspace." });
+      await audit(actor, "device_workspace_registered", null, { device_id: device.id, workspace: body.workspace });
+      return reply(200, { workspace: data });
+    }
+
+    if (req.method === "POST" && parts.length === 3 && parts[0] === "devices" && parts[2] === "grants") {
+      const actor = await authenticate(req, "pocketagent");
+      if (!actor) return reply(401, { error: "Unauthorized." });
+      const body = await readJson(req);
+      const scopes = body?.scopes;
+      const allowedScopes = ["read", "diagnose", "write", "test", "build"];
+      if (!body || typeof body.workspace !== "string" ||
+          typeof body.agent_id !== "string" || !body.agent_id.trim() || body.agent_id.length > 128 ||
+          !Array.isArray(scopes) || scopes.length < 1 || scopes.length > 5 ||
+          scopes.some((scope) => typeof scope !== "string" || !allowedScopes.includes(scope)) ||
+          new Set(scopes).size !== scopes.length) {
+        return reply(400, { error: "Workspace, agent_id, and unique supported scopes are required." });
+      }
+      const { data: device } = await db.from("relay_devices").select("id")
+        .eq("id", parts[1]).eq("owner_credential_id", actor.id).is("revoked_at", null).maybeSingle();
+      if (!device) return reply(404, { error: "Active device not found." });
+      const { data: workspace } = await db.from("relay_device_workspaces").select("id")
+        .eq("device_id", device.id).eq("workspace", body.workspace).is("revoked_at", null).maybeSingle();
+      if (!workspace) return reply(404, { error: "Active registered workspace not found." });
+      const { data, error } = await db.from("relay_agent_grants").upsert({
+        device_workspace_id: workspace.id, agent_id: body.agent_id.trim(), scopes, revoked_at: null
+      }, { onConflict: "device_workspace_id,agent_id" }).select("id,device_workspace_id,agent_id,scopes,created_at").single();
+      if (error || !data) return reply(500, { error: "Could not grant agent access." });
+      await audit(actor, "agent_grant_updated", null, { device_id: device.id, agent_id: body.agent_id.trim(), workspace: body.workspace, scopes });
+      return reply(200, { grant: data });
+    }
+
+    if (req.method === "POST" && parts.length === 3 && parts[0] === "devices" && parts[2] === "revoke") {
+      const actor = await authenticate(req, "pocketagent");
+      if (!actor) return reply(401, { error: "Unauthorized." });
+      const { data, error } = await db.from("relay_devices").update({ revoked_at: new Date().toISOString() })
+        .eq("id", parts[1]).eq("owner_credential_id", actor.id).is("revoked_at", null)
+        .select("id").maybeSingle();
+      if (error) return reply(500, { error: "Could not revoke device." });
+      if (!data) return reply(404, { error: "Active device not found." });
+      await audit(actor, "device_revoked", null, { device_id: data.id });
+      return reply(200, { revoked: true });
+    }
+
     if (req.method === "POST" && parts.length === 1 && parts[0] === "jobs") {
       const actor = await authenticate(req, "pocketagent");
       if (!actor) return reply(401, { error: "Unauthorized." });
@@ -153,9 +268,26 @@ Deno.serve(async (req: Request) => {
       if (new TextEncoder().encode(JSON.stringify(payload)).byteLength > 64 * 1024) {
         return reply(413, { error: "Job payload exceeds 64 KiB." });
       }
+      const deviceToken = req.headers.get("x-mahfal-device-token") ?? "";
+      const agentId = typeof body.agent_id === "string" ? body.agent_id.trim() : "";
+      if (!deviceToken || deviceToken.length < 32 || deviceToken.length > 256 ||
+          !agentId || agentId.length > 128) {
+        return reply(400, { error: "A device token and agent_id are required for hosted jobs." });
+      }
+      const { data: ownership, error: authorizationError } = await db.rpc("authorize_relay_device_job", {
+        p_owner_credential_id: actor.id,
+        p_device_token_hash: await sha256(deviceToken),
+        p_agent_id: agentId,
+        p_workspace: String(workspace),
+        p_kind: String(kind)
+      });
+      if (authorizationError || !ownership?.length) return reply(403, { error: "Device or agent authorization denied." });
+      const owner = ownership[0];
       const { data, error } = await db.from("relay_jobs").insert({
-        kind, workspace, payload, created_by: actor.id
-      }).select("id,kind,workspace,status,created_at,updated_at").single();
+        kind, workspace, payload, created_by: actor.id,
+        device_id: owner.device_id, agent_id: owner.agent_id,
+        registry_workspace_id: owner.registry_workspace_id
+      }).select("id,kind,workspace,status,created_at,updated_at,device_id,agent_id,registry_workspace_id").single();
       if (error || !data) return reply(500, { error: "Could not enqueue the job." });
       await audit(actor, "job_queued", data.id, { kind, workspace });
       return reply(201, { job: data });
@@ -221,7 +353,18 @@ Deno.serve(async (req: Request) => {
         p_worker_id: actor.id, p_lease_seconds: 60
       });
       if (error) return reply(500, { error: "Could not claim a job." });
-      const job = data?.[0] ?? null;
+      let job = data?.[0] ?? null;
+      if (job?.device_id) {
+        const { data: authorized, error: authError } = await db.rpc("validate_relay_job_authorization", { p_job_id: job.id });
+        if (authError || authorized !== true) {
+          await db.rpc("finish_relay_job", {
+            p_job_id: job.id, p_worker_id: actor.id, p_result: {},
+            p_error: "Device or agent authorization was revoked before dispatch."
+          });
+          await audit(actor, "job_rejected_authorization", job.id, {});
+          job = null;
+        }
+      }
       if (job) await audit(actor, "job_claimed", job.id, { attempt: job.attempts });
       return reply(200, { job });
     }
