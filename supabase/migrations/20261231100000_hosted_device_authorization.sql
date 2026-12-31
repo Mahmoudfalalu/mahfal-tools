@@ -152,7 +152,7 @@ begin
 end;
 $function$;
 
-create or replace function public.validate_relay_job_authorization(p_job_id uuid)
+create or replace function public.validate_relay_job_authorization(p_job_id uuid, p_worker_id uuid)
 returns boolean
 language plpgsql
 security definer
@@ -162,11 +162,13 @@ declare
   job_row public.relay_jobs;
   required_scope text;
 begin
-  select j.* into job_row from public.relay_jobs j where j.id = p_job_id;
+  select j.* into job_row from public.relay_jobs j
+  where j.id = p_job_id and j.status = 'running'
+    and j.lease_owner = p_worker_id and j.lease_until > now();
   if not found then return false; end if;
 
-  -- Legacy jobs are intentionally not device-authorized by this function.
-  if job_row.device_id is null then return true; end if;
+  -- Hosted remote jobs must always carry complete device ownership metadata.
+  if job_row.device_id is null then return false; end if;
   if job_row.agent_id is null or job_row.registry_workspace_id is null then return false; end if;
 
   required_scope := case job_row.kind
@@ -199,6 +201,6 @@ end;
 $function$;
 
 revoke all on function public.authorize_relay_device_job(uuid, text, text, text, text) from public, anon, authenticated;
-revoke all on function public.validate_relay_job_authorization(uuid) from public, anon, authenticated;
+revoke all on function public.validate_relay_job_authorization(uuid, uuid) from public, anon, authenticated;
 grant execute on function public.authorize_relay_device_job(uuid, text, text, text, text) to service_role;
 grant execute on function public.validate_relay_job_authorization(uuid) to service_role;
