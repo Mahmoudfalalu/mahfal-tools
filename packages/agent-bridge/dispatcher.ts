@@ -120,10 +120,16 @@ function resolveWriteTarget(workspace: AgentWorkspace, filePath: string) {
   return { target, parent: resolve(target, ".."), existing };
 }
 
+function throwIfAborted(signal?: AbortSignal): void {
+  if (signal?.aborted) throw new Error("Job execution was cancelled.");
+}
+
 function writeWorkspaceFile(
   workspace: AgentWorkspace,
-  payload: EditPayload
+  payload: EditPayload,
+  signal?: AbortSignal
 ) {
+  throwIfAborted(signal);
   const { target, parent, existing } = resolveWriteTarget(workspace, payload.file_path);
   if (payload.mode === "create" && existing) {
     throw new Error("File already exists; create mode will not overwrite it.");
@@ -132,6 +138,7 @@ function writeWorkspaceFile(
     throw new Error("File does not exist; replace mode will not create it.");
   }
 
+  throwIfAborted(signal);
   const temporary = resolve(parent, `.mahfal-agent-${randomUUID()}.tmp`);
   const fd = openSync(
     temporary,
@@ -146,6 +153,7 @@ function writeWorkspaceFile(
   }
 
   try {
+    throwIfAborted(signal);
     if (payload.mode === "create") {
       // link() is atomic and fails if another file already occupies the target.
       linkSync(temporary, target);
@@ -191,8 +199,10 @@ function exactObject(value: unknown, keys: string[]) {
 
 async function runNpm(
   workspace: AgentWorkspace,
-  args: string[]
+  args: string[],
+  signal?: AbortSignal
 ) {
+  throwIfAborted(signal);
   if (workspace !== "mahfal-tools") {
     throw new Error("Tests and builds are only permitted in the mahfal-tools workspace.");
   }
@@ -211,7 +221,8 @@ async function runNpm(
       env,
       timeout: COMMAND_TIMEOUT_MS,
       maxBuffer: MAX_BUFFER,
-      encoding: "utf8"
+      encoding: "utf8",
+      signal
     });
     return {
       exit_code: 0,
@@ -237,7 +248,8 @@ async function runNpm(
  * Executes only fixed, reviewed operations. Job payloads are never interpreted
  * as executable commands or passed to a shell.
  */
-export async function dispatchAgentJob(job: AgentJob) {
+export async function dispatchAgentJob(job: AgentJob, signal?: AbortSignal) {
+  throwIfAborted(signal);
   if (job.status !== "running") {
     throw new Error("Only a claimed running job can be dispatched.");
   }
@@ -256,7 +268,7 @@ export async function dispatchAgentJob(job: AgentJob) {
 
     case "edit": {
       const payload = validateEditPayload(job.payload);
-      return writeWorkspaceFile(job.workspace, payload);
+      return writeWorkspaceFile(job.workspace, payload, signal);
     }
 
     case "test": {
@@ -267,12 +279,12 @@ export async function dispatchAgentJob(job: AgentJob) {
       const args = job.payload.suite === "all"
         ? ["test"]
         : ["test", "--", "tests/agent-job-store.test.ts"];
-      return runNpm(job.workspace, args);
+      return runNpm(job.workspace, args, signal);
     }
 
     case "build": {
       exactObject(job.payload, []);
-      return runNpm(job.workspace, ["run", "build"]);
+      return runNpm(job.workspace, ["run", "build"], signal);
     }
 
     case "diagnose": {
@@ -281,6 +293,7 @@ export async function dispatchAgentJob(job: AgentJob) {
         Promise.resolve(handleWorkspaceList({ workspace: job.workspace })),
         handleGitStatus({ workspace: job.workspace })
       ]);
+      throwIfAborted(signal);
       return { workspace, git };
     }
 
