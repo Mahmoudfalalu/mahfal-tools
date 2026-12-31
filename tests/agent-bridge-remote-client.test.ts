@@ -27,6 +27,21 @@ describe("RemoteAgentRelayClient", () => {
       .toBe("Bearer worker-secret-token-long-enough");
   });
 
+  it("checks authorization through the hosted worker endpoint", async () => {
+    const calls: Array<{ url: string; init?: RequestInit }> = [];
+    const fetcher: typeof fetch = async (input, init) => {
+      calls.push({ url: String(input), init });
+      return new Response(JSON.stringify({ authorized: true }), { status: 200 });
+    };
+    const client = new RemoteAgentRelayClient({
+      relayUrl: "https://relay.example", apiKey: "public-key",
+      workerToken: "worker-secret-token-long-enough", fetcher
+    });
+    expect(await client.authorize("job-123")).toBe(true);
+    expect(calls[0].url).toBe("https://relay.example/functions/v1/agent-relay/worker/authorize");
+    expect(JSON.parse(String(calls[0].init?.body))).toEqual({ job_id: "job-123" });
+  });
+
   it("rejects non-HTTPS relay endpoints", () => {
     expect(() => new RemoteAgentRelayClient({
       relayUrl: "http://relay.example",
