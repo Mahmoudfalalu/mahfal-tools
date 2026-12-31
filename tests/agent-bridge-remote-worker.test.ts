@@ -141,6 +141,23 @@ describe("RemoteAgentBridgeWorker", () => {
     );
   });
 
+  it("fails closed when the agent grant has been revoked", async () => {
+    const client = fakeClient();
+    const dispatcher = vi.fn().mockResolvedValue({});
+    const registry = fakeRegistry({
+      authorizeAgent: vi.fn().mockReturnValue(false)
+    });
+    const worker = new RemoteAgentBridgeWorker(client, dispatcher, { registry });
+
+    expect(await worker.runOnce()).toBe(true);
+    expect(dispatcher).not.toHaveBeenCalled();
+    expect(client.fail).toHaveBeenCalledWith(
+      job.id,
+      expect.stringContaining("authorization"),
+      { authorization_denied: true }
+    );
+  });
+
   it("validates polling and heartbeat intervals", () => {
     const client = fakeClient();
     expect(() => new RemoteAgentBridgeWorker(client, undefined, {
