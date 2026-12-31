@@ -146,6 +146,7 @@ set search_path = ''
 as $function$
 declare
   pairing_row public.relay_pairing_requests;
+  device_row public.relay_devices;
 begin
   if p_challenge_hash is null or p_challenge_hash !~ '^[0-9a-f]{64}
   from public.relay_pairing_requests p
@@ -159,14 +160,15 @@ begin
       using errcode = '42501';
   end if;
 
-  update public.relay_pairing_requests
+  update public.relay_pairing_requests p
   set consumed_at = now()
-  where id = pairing_row.id and consumed_at is null;
+  where p.id = pairing_row.id and p.consumed_at is null;
 
-  return query
-    insert into public.relay_devices(owner_credential_id, label, token_hash)
-    values (p_owner_credential_id, pairing_row.label, p_device_token_hash)
-    returning relay_devices.id, relay_devices.label, relay_devices.created_at;
+  insert into public.relay_devices(owner_credential_id, label, token_hash)
+  values (p_owner_credential_id, pairing_row.label, p_device_token_hash)
+  returning * into device_row;
+
+  return query select device_row.id, device_row.label, device_row.created_at;
 end;
 $function$;
 
