@@ -1,6 +1,8 @@
 import { describe, expect, it, vi } from "vitest";
 import type { RemoteAgentRelayClient, RemoteRelayJob } from "../packages/agent-bridge/remote-client.js";
 import { RemoteAgentBridgeWorker } from "../packages/agent-bridge/remote-worker.js";
+import type { DeviceRegistry } from "../packages/agent-bridge/device-registry.js";
+import { getWorkspaceRoot } from "../packages/core/workspaces.js";
 
 const job: RemoteRelayJob = {
   id: "8b6d88d4-fab4-49e9-8a4d-2c8dc9c8f08d",
@@ -13,8 +15,25 @@ const job: RemoteRelayJob = {
   lease_until: new Date(Date.now() + 60_000).toISOString(),
   error: null,
   result: null,
+  device_id: "device-1",
+  agent_id: "agent-1",
+  registry_workspace_id: "workspace-1",
   attempts: 1
 };
+
+function fakeRegistry(overrides: Record<string, unknown> = {}) {
+  return {
+    getDevice: vi.fn().mockReturnValue({ id: "device-1", status: "active" }),
+    getWorkspace: vi.fn().mockReturnValue({
+      id: "workspace-1",
+      deviceId: "device-1",
+      status: "active",
+      rootPath: getWorkspaceRoot("mahfal-tools")
+    }),
+    authorizeAgent: vi.fn().mockReturnValue(true),
+    ...overrides
+  } as unknown as DeviceRegistry;
+}
 
 function fakeClient(overrides: Record<string, unknown> = {}) {
   return {
@@ -30,7 +49,9 @@ describe("RemoteAgentBridgeWorker", () => {
   it("claims, dispatches, and persists a successful remote result", async () => {
     const client = fakeClient();
     const dispatcher = vi.fn().mockResolvedValue({ summary: "healthy", exit_code: 0 });
-    const worker = new RemoteAgentBridgeWorker(client, dispatcher);
+    const worker = new RemoteAgentBridgeWorker(client, dispatcher, {
+      registry: fakeRegistry()
+    });
 
     expect(await worker.runOnce()).toBe(true);
     expect(dispatcher).toHaveBeenCalledWith(expect.objectContaining({
@@ -56,7 +77,8 @@ describe("RemoteAgentBridgeWorker", () => {
     const client = fakeClient();
     const worker = new RemoteAgentBridgeWorker(
       client,
-      async () => { throw new Error("dispatch denied"); }
+      async () => { throw new Error("dispatch denied"); },
+      { registry: fakeRegistry() }
     );
 
     expect(await worker.runOnce()).toBe(true);
@@ -69,12 +91,53 @@ describe("RemoteAgentBridgeWorker", () => {
     const client = fakeClient();
     const worker = new RemoteAgentBridgeWorker(
       client,
-      async () => ({ exit_code: 2, stderr: "test failure" })
+      async () => ({ exit_code: 2, stderr: "test failure" }),
+      { registry: fakeRegistry() }
     );
 
     await worker.runOnce();
     expect(client.fail).toHaveBeenCalledWith(
       job.id, "test failure", { exit_code: 2, stderr: "test failure" }
+    );
+  });
+
+  it("fails closed when remote ownership metadata is absent", async () => {
+    const client = fakeClient({
+      claim: vi.fn().mockResolvedValue({
+        ...job,
+        device_id: null,
+        agent_id: null,
+        registry_workspace_id: null
+      })
+    });
+    const dispatcher = vi.fn().mockResolvedValue({});
+    const worker = new RemoteAgentBridgeWorker(client, dispatcher, {
+      registry: fakeRegistry()
+    });
+
+    expect(await worker.runOnce()).toBe(true);
+    expect(dispatcher).not.toHaveBeenCalled();
+    expect(client.fail).toHaveBeenCalledWith(
+      job.id,
+      expect.stringContaining("authorization"),
+      { authorization_denied: true }
+    );
+  });
+
+  it("fails closed when the device has been revoked", async () => {
+    const client = fakeClient();
+    const dispatcher = vi.fn().mockResolvedValue({});
+    const registry = fakeRegistry({
+      getDevice: vi.fn().mockReturnValue({ id: "device-1", status: "revoked" })
+    });
+    const worker = new RemoteAgentBridgeWorker(client, dispatcher, { registry });
+
+    expect(await worker.runOnce()).toBe(true);
+    expect(dispatcher).not.toHaveBeenCalled();
+    expect(client.fail).toHaveBeenCalledWith(
+      job.id,
+      expect.stringContaining("authorization"),
+      { authorization_denied: true }
     );
   });
 
