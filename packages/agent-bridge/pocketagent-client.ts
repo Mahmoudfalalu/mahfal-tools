@@ -2,9 +2,9 @@ export interface CreateRemoteAgentJob {
   kind: "inspect" | "edit" | "test" | "build" | "diagnose";
   workspace: "mahfal-tools" | "mahfal-ai";
   payload: Record<string, unknown>;
-  device_id: string;
   agent_id: string;
-  registry_workspace_id: string;
+  /** Device token from the secure device vault; sent only in a dedicated header. */
+  deviceToken: string;
 }
 
 export interface PocketAgentRelayClientOptions {
@@ -43,13 +43,15 @@ export class PocketAgentRelayClient {
   private async request<T>(
     path: string,
     method: "GET" | "POST",
-    body?: object
+    body?: object,
+    extraHeaders: Record<string, string> = {}
   ): Promise<T> {
     const response = await this.fetcher(`${this.endpoint}${path}`, {
       method,
       headers: {
         apikey: this.apiKey,
         authorization: `Bearer ${this.token}`,
+        ...extraHeaders,
         ...(body ? { "content-type": "application/json" } : {})
       },
       ...(body ? { body: JSON.stringify(body) } : {}),
@@ -73,7 +75,67 @@ export class PocketAgentRelayClient {
   }
 
   async createJob(input: CreateRemoteAgentJob) {
-    return this.request<{ job: Record<string, unknown> }>("/jobs", "POST", input);
+    const { deviceToken, ...body } = input;
+    if (!deviceToken || deviceToken.length < 32 || deviceToken.length > 256) {
+      throw new Error("A valid device token is required for hosted job submission.");
+    }
+    return this.request<{ job: Record<string, unknown> }>(
+      "/jobs", "POST", body, { "x-mahfal-device-token": deviceToken }
+    );
+  }
+
+  async createPairingRequest(label: string) {
+    return this.request<{ pairing_request_id: string; challenge: string; expires_at: string }>(
+      "/devices/pairing-requests", "POST", { label }
+    );
+  }
+
+  async pairDevice(challenge: string) {
+    return this.request<{ device: Record<string, unknown>; device_token: string }>(
+      "/devices/pair", "POST", { challenge }
+    );
+  }
+
+  async listDevices() {
+    return this.request<{ devices: Record<string, unknown>[] }>("/devices", "GET");
+  }
+
+  async registerWorkspace(deviceId: string, workspace: "mahfal-tools" | "mahfal-ai") {
+    return this.request<{ workspace: Record<string, unknown> }>(
+      `/devices/${encodeURIComponent(deviceId)}/workspaces`, "POST", { workspace }
+    );
+  }
+
+  async grantAgent(
+    deviceId: string,
+    workspace: "mahfal-tools" | "mahfal-ai",
+    agentId: string,
+    scopes: Array<"read" | "diagnose" | "write" | "test" | "build">
+  ) {
+    return this.request<{ grant: Record<string, unknown> }>(
+      `/devices/${encodeURIComponent(deviceId)}/grants`, "POST",
+      { workspace, agent_id: agentId, scopes }
+    );
+  }
+
+  async revokeDevice(deviceId: string) {
+    return this.request<{ revoked: boolean }>(
+      `/devices/${encodeURIComponent(deviceId)}/revoke`, "POST", {}
+    );
+  }
+
+  async revokeWorkspace(deviceId: string, workspaceId: string) {
+    return this.request<{ revoked: boolean }>(
+      `/devices/${encodeURIComponent(deviceId)}/workspaces/${encodeURIComponent(workspaceId)}/revoke`,
+      "POST", {}
+    );
+  }
+
+  async revokeAgentGrant(deviceId: string, grantId: string) {
+    return this.request<{ revoked: boolean }>(
+      `/devices/${encodeURIComponent(deviceId)}/grants/${encodeURIComponent(grantId)}/revoke`,
+      "POST", {}
+    );
   }
 
   async listJobs(limit = 20) {
