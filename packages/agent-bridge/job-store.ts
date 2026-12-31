@@ -235,9 +235,9 @@ export class AgentJobStore {
       VALUES(?,?,?,?,?,?,?,NULL,?,?,?)
     `).run(
       id, input.kind, input.workspace, payload, "queued", now, now,
-      hasOwnership ? input.deviceId : null,
-      hasOwnership ? input.agentId : null,
-      hasOwnership ? input.registryWorkspaceId : null
+      hasOwnership ? input.deviceId! : null,
+      hasOwnership ? input.agentId! : null,
+      hasOwnership ? input.registryWorkspaceId! : null
     );
     this.audit(id, "job_queued", {
       kind: input.kind,
