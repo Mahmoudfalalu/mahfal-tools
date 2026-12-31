@@ -5,7 +5,14 @@ import { z } from "zod";
 import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { PocketAgentRelayClient, type CreateRemoteAgentJob } from "./pocketagent-client.js";
 
-type RelayCreateInput = Omit<CreateRemoteAgentJob, "deviceToken">;\ntype RelayClient = {\n  createJob(input: RelayCreateInput): ReturnType<PocketAgentRelayClient["createJob"]>;\n  listJobs(limit?: number): ReturnType<PocketAgentRelayClient["listJobs"]>;\n  getJob(id: string): ReturnType<PocketAgentRelayClient["getJob"]>;\n  listDevices(): ReturnType<PocketAgentRelayClient["listDevices"]>;\n  decideApproval(id: string, decision: "approved" | "rejected"): ReturnType<PocketAgentRelayClient["decideApproval"]>;\n};
+type RelayCreateInput = Omit<CreateRemoteAgentJob, "deviceToken">;
+type RelayClient = {
+  createJob(input: RelayCreateInput): ReturnType<PocketAgentRelayClient["createJob"]>;
+  listJobs(limit?: number): ReturnType<PocketAgentRelayClient["listJobs"]>;
+  getJob(id: string): ReturnType<PocketAgentRelayClient["getJob"]>;
+  listDevices(): ReturnType<PocketAgentRelayClient["listDevices"]>;
+  decideApproval(id: string, decision: "approved" | "rejected"): ReturnType<PocketAgentRelayClient["decideApproval"]>;
+};
 
 type ToolRegistrar = Pick<McpServer, "registerTool">;
 
@@ -29,7 +36,7 @@ function readPrivateSecret(filename: string): string {
     throw new Error(`Relay credential file ${filename} must be a regular file with owner-only permissions.`);
   }
   const value = readFileSync(path, "utf8").trim();
-  if (value.length < 32 || value.length > 256 || /\\s/.test(value)) {
+  if (value.length < 32 || value.length > 256 || /\s/.test(value)) {
     throw new Error(`Relay credential file ${filename} contains an invalid token.`);
   }
   return value;
@@ -60,7 +67,7 @@ function validatePayload(kind: typeof JOB_KINDS[number], payload: Record<string,
     value.length > 0 &&
     value.length <= 512 &&
     !value.startsWith("/") &&
-    !value.includes("\\\\") &&
+    !value.includes("\\") &&
     value.split("/").every((part) =>
       part.length > 0 &&
       part !== "." &&
@@ -78,7 +85,7 @@ function validatePayload(kind: typeof JOB_KINDS[number], payload: Record<string,
       requireKeys(["file_path", "content", "mode"]);
       if (!validPath(payload.file_path) ||
           typeof payload.content !== "string" ||
-          payload.content.includes("\\0") ||
+          payload.content.includes("\0") ||
           Buffer.byteLength(payload.content, "utf8") > 128 * 1024 ||
           (payload.mode !== "create" && payload.mode !== "replace")) {
         throw new Error("edit requires a permitted file_path, content up to 128 KB, and create or replace mode.");
@@ -89,7 +96,6 @@ function validatePayload(kind: typeof JOB_KINDS[number], payload: Record<string,
       if (payload.suite !== "all" && payload.suite !== "agent-bridge") {
         throw new Error("test suite must be all or agent-bridge.");
       }
-      if (payload.suite === "all" && false) throw new Error("Unsupported test suite.");
       break;
     case "build":
     case "diagnose":
