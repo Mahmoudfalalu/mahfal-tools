@@ -241,7 +241,7 @@ Deno.serve(async (req: Request) => {
       return reply(200, { grant: data });
     }
 
-    if (req.method === "POST" && parts.length === 4 && parts[0] === "devices" && parts[2] === "workspaces" && parts[3] === "revoke") {
+    if (req.method === "POST" && parts.length === 5 && parts[0] === "devices" && parts[2] === "workspaces" && parts[4] === "revoke") {
       const actor = await authenticate(req, "pocketagent");
       if (!actor) return reply(401, { error: "Unauthorized." });
       const { data: device } = await db.from("relay_devices").select("id")
@@ -257,7 +257,7 @@ Deno.serve(async (req: Request) => {
       return reply(200, { revoked: true });
     }
 
-    if (req.method === "POST" && parts.length === 4 && parts[0] === "devices" && parts[2] === "grants" && parts[3] === "revoke") {
+    if (req.method === "POST" && parts.length === 5 && parts[0] === "devices" && parts[2] === "grants" && parts[4] === "revoke") {
       const actor = await authenticate(req, "pocketagent");
       if (!actor) return reply(401, { error: "Unauthorized." });
       const { data: device } = await db.from("relay_devices").select("id")
