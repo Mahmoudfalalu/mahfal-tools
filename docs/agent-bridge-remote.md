@@ -72,6 +72,7 @@ PocketAgent routes:
 Worker routes:
 
 - `POST /worker/claim`
+- `POST /worker/authorize` — body `{"job_id":"..."}`; revalidate device, workspace, agent grant, and active worker lease before dispatch.
 - `POST /worker/authorize` — body `{"job_id":"..."}`; revalidate current authorization and the worker's active lease before dispatch.
 - `POST /worker/heartbeat` — body `{"job_id":"..." }`
 - `POST /worker/complete` — body `{"job_id":"...","result":{...}}`
