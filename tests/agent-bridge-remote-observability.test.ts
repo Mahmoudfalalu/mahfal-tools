@@ -4,6 +4,8 @@ import { join } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { RemoteAgentRelayClient, RemoteRelayJob } from "../packages/agent-bridge/remote-client.js";
 import { RemoteAgentBridgeWorker } from "../packages/agent-bridge/remote-worker.js";
+import type { DeviceRegistry } from "../packages/agent-bridge/device-registry.js";
+import { getWorkspaceRoot } from "../packages/core/workspaces.js";
 import {
   readRemoteWorkerStatus,
   sanitizeRemoteWorkerError,
@@ -63,8 +65,24 @@ function sampleJob(): RemoteRelayJob {
     lease_until: null,
     error: null,
     result: null,
+    device_id: "device-1",
+    agent_id: "agent-1",
+    registry_workspace_id: "workspace-1",
     attempts: 1
   };
+}
+
+function mockRegistry() {
+  return {
+    getDevice: vi.fn().mockReturnValue({ id: "device-1", status: "active" }),
+    getWorkspace: vi.fn().mockReturnValue({
+      id: "workspace-1",
+      deviceId: "device-1",
+      status: "active",
+      rootPath: getWorkspaceRoot("mahfal-tools")
+    }),
+    authorizeAgent: vi.fn().mockReturnValue(true)
+  } as unknown as DeviceRegistry;
 }
 
 function mockClient(job: RemoteRelayJob) {
@@ -115,7 +133,7 @@ describe("remote worker diagnostics", () => {
     const worker = new RemoteAgentBridgeWorker(
       client,
       async () => ({ exit_code: 0, summary: "ok" }),
-      { statusPath: path }
+      { statusPath: path, registry: mockRegistry() }
     );
 
     await expect(worker.runOnce()).resolves.toBe(true);
