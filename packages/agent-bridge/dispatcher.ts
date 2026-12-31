@@ -273,7 +273,7 @@ async function runNpm(
         if (settled) return;
         settled = true;
         cleanup();
-        const failure = error as NodeJS.ErrnoException & {
+        const failure = error as Error & {
           stdout?: string;
           stderr?: string;
         };
@@ -324,12 +324,12 @@ async function runNpm(
         }
         const error = new Error(closeSignal
           ? `Command terminated by ${closeSignal}.`
-          : `Command exited with code ${code ?? 1}.`) as NodeJS.ErrnoException & {
-            code?: number | string;
+          : `Command exited with code ${code ?? 1}.`) as Error & {
+            exitCode?: number;
             stdout?: string;
             stderr?: string;
           };
-        error.code = code ?? 1;
+        error.exitCode = code ?? 1;
         finishError(error);
       });
 
@@ -345,13 +345,13 @@ async function runNpm(
       stderr: result.stderr.slice(0, MAX_OUTPUT_CHARS)
     };
   } catch (error) {
-    const failure = error as NodeJS.ErrnoException & {
-      code?: number | string;
+    const failure = error as Error & {
+      exitCode?: number;
       stdout?: string;
       stderr?: string;
     };
     return {
-      exit_code: typeof failure.code === "number" ? failure.code : 1,
+      exit_code: failure.exitCode ?? 1,
       stdout: String(failure.stdout ?? "").slice(0, MAX_OUTPUT_CHARS),
       stderr: String(failure.stderr ?? failure.message ?? "Command failed.")
         .slice(0, MAX_OUTPUT_CHARS)
