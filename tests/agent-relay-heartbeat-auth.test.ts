@@ -108,6 +108,29 @@ describe("hosted agent grant lifecycle transaction contract", () => {
     expect(source).not.toContain('.from("relay_agent_grants").update(');
   });
 
+
+  it("rate limits every authenticated device-management endpoint", () => {
+    const source = readFileSync(
+      join(process.cwd(), "supabase/functions/agent-relay/index.ts"),
+      "utf8"
+    );
+    const routes = [
+      'if (req.method === "GET" && parts.length === 1 && parts[0] === "devices")',
+      'if (req.method === "POST" && parts.length === 3 && parts[0] === "devices" && parts[2] === "workspaces")',
+      'if (req.method === "POST" && parts.length === 3 && parts[0] === "devices" && parts[2] === "grants")',
+      'if (req.method === "POST" && parts.length === 5 && parts[0] === "devices" && parts[2] === "workspaces" && parts[4] === "revoke")',
+      'if (req.method === "POST" && parts.length === 5 && parts[0] === "devices" && parts[2] === "grants" && parts[4] === "revoke")',
+      'if (req.method === "POST" && parts.length === 3 && parts[0] === "devices" && parts[2] === "revoke")'
+    ];
+    for (const route of routes) {
+      const start = source.indexOf(route);
+      expect(start).toBeGreaterThanOrEqual(0);
+      const next = source.indexOf("\\n    if (req.method", start + route.length);
+      const block = source.slice(start, next < 0 ? source.length : next);
+      expect(block).toContain("if (!checkRate(actor))");
+    }
+  });
+
   it("serializes grant lifecycle operations using the established lock order", () => {
     const migration = readFileSync(
       join(process.cwd(), "supabase/migrations/20261231150000_transactional_agent_grant_lifecycle.sql"),
