@@ -11,7 +11,7 @@ type Page = "Overview" | "Tools Directory" | "JSON Cleaner" | "DNS Lookup" | "Ha
 export default function App() {
   const [page, setPage] = useState<Page>(() => {
     try {
-      const saved = sessionStorage.getItem("mahfal-console-page");
+      const saved = localStorage.getItem("mahfal-console-page");
       const pages: Page[] = ["Overview", "Tools Directory", "JSON Cleaner", "DNS Lookup", "Hash Generator", "Agent Console", "Tool Runner", "API Docs"];
       return saved && pages.includes(saved as Page) ? saved as Page : "Overview";
     } catch {
@@ -82,7 +82,7 @@ export default function App() {
 
   useEffect(() => {
     try {
-      sessionStorage.setItem("mahfal-console-page", page);
+      localStorage.setItem("mahfal-console-page", page);
     } catch {
       // Page persistence is optional when browser storage is unavailable.
     }
