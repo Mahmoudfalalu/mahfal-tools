@@ -18,15 +18,20 @@ const WORKSPACES = ["mahfal-tools", "mahfal-ai"] as const;
 const JOB_KINDS = ["inspect", "edit", "test", "build", "diagnose"] as const;
 
 function readPrivateSecret(filename: string): string {
-  const path = resolve(homedir(), ".config", "mahfal-tools", filename);
+  const directory = resolve(homedir(), ".config", "mahfal-tools");
+  const path = resolve(directory, filename);
+  let directoryInfo;
   let info;
   try {
+    directoryInfo = lstatSync(directory);
     info = lstatSync(path);
   } catch {
     throw new Error("Relay credentials are not configured on this host.");
   }
-  if (!info.isFile() || info.isSymbolicLink() || (info.mode & 0o077) !== 0) {
-    throw new Error("Relay credential files must be regular files with owner-only permissions.");
+  if (!directoryInfo.isDirectory() || directoryInfo.isSymbolicLink() ||
+      (directoryInfo.mode & 0o077) !== 0 ||
+      !info.isFile() || info.isSymbolicLink() || (info.mode & 0o077) !== 0) {
+    throw new Error("Relay credential directory and files must be regular, owner-only resources.");
   }
   const value = readFileSync(path, "utf8").trim();
   if (value.length < 32 || value.length > 256 || value.split("").some((character) => character.charCodeAt(0) <= 32 || character.charCodeAt(0) === 127)) {
