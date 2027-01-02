@@ -9,7 +9,15 @@ import {
 type Page = "Overview" | "Tools Directory" | "JSON Cleaner" | "DNS Lookup" | "Hash Generator" | "Agent Console" | "API Docs";
 
 export default function App() {
-  const [page, setPage] = useState<Page>("Overview");
+  const [page, setPage] = useState<Page>(() => {
+    try {
+      const saved = sessionStorage.getItem("mahfal-console-page");
+      const pages: Page[] = ["Overview", "Tools Directory", "JSON Cleaner", "DNS Lookup", "Hash Generator", "Agent Console", "API Docs"];
+      return saved && pages.includes(saved as Page) ? saved as Page : "Overview";
+    } catch {
+      return "Overview";
+    }
+  });
   const [apiOnline, setApiOnline] = useState(false);
   const [tools, setTools] = useState<any[]>([]);
   const [input, setInput] = useState('{"name":"MAHFAL","platform":"Tools"}');
@@ -67,6 +75,14 @@ export default function App() {
     const timer = setInterval(checkAPI, 10000);
     return () => clearInterval(timer);
   }, []);
+
+  useEffect(() => {
+    try {
+      sessionStorage.setItem("mahfal-console-page", page);
+    } catch {
+      // Page persistence is optional when browser storage is unavailable.
+    }
+  }, [page]);
 
   async function runCleaner() {
     setLoading(true);
