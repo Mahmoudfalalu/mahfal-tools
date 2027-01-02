@@ -6,13 +6,13 @@ import {
   X, Zap, Bot, ClipboardList, Send, CircleAlert, LockKeyhole, Check, XCircle
 } from "lucide-react";
 
-type Page = "Overview" | "Tools Directory" | "JSON Cleaner" | "DNS Lookup" | "Hash Generator" | "Agent Console" | "API Docs";
+type Page = "Overview" | "Tools Directory" | "JSON Cleaner" | "DNS Lookup" | "Hash Generator" | "Agent Console" | "Tool Runner" | "API Docs";
 
 export default function App() {
   const [page, setPage] = useState<Page>(() => {
     try {
       const saved = sessionStorage.getItem("mahfal-console-page");
-      const pages: Page[] = ["Overview", "Tools Directory", "JSON Cleaner", "DNS Lookup", "Hash Generator", "Agent Console", "API Docs"];
+      const pages: Page[] = ["Overview", "Tools Directory", "JSON Cleaner", "DNS Lookup", "Hash Generator", "Agent Console", "Tool Runner", "API Docs"];
       return saved && pages.includes(saved as Page) ? saved as Page : "Overview";
     } catch {
       return "Overview";
@@ -20,6 +20,10 @@ export default function App() {
   });
   const [apiOnline, setApiOnline] = useState(false);
   const [tools, setTools] = useState<any[]>([]);
+  const [selectedToolName, setSelectedToolName] = useState("");
+  const [toolInput, setToolInput] = useState("{}");
+  const [toolOutput, setToolOutput] = useState("");
+  const [toolRunning, setToolRunning] = useState(false);
   const [input, setInput] = useState('{"name":"MAHFAL","platform":"Tools"}');
   const [operation, setOperation] = useState("pretty");
   const [output, setOutput] = useState("");
@@ -163,6 +167,7 @@ export default function App() {
       setRelayJobs(jobs.jobs ?? []);
       setRelayAuthenticated(true);
       setRelayToken("");
+      await loadTools();
     } catch (error) {
       await fetch("/api/session", { method: "DELETE", credentials: "same-origin" }).catch(() => undefined);
       setRelayAuthenticated(false);
@@ -201,6 +206,7 @@ export default function App() {
         const response = await fetch("/api/session", { credentials: "same-origin" });
         if (!response.ok || !active) return;
         setRelayAuthenticated(true);
+        await loadTools();
         await refreshRelay();
       } catch {
         if (active) setRelayAuthenticated(false);
@@ -315,6 +321,36 @@ export default function App() {
     setRelayError("");
   }
 
+  function openToolRunner(name: string) {
+    setSelectedToolName(name);
+    setToolInput("{}");
+    setToolOutput("");
+    navigate("Tool Runner");
+  }
+
+  async function runRegisteredTool() {
+    if (!selectedToolName) return;
+    setToolRunning(true);
+    setToolOutput("");
+    try {
+      const inputValue = JSON.parse(toolInput);
+      const response = await fetch(`/api/tools/${encodeURIComponent(selectedToolName)}`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        credentials: "same-origin",
+        body: JSON.stringify(inputValue)
+      });
+      const data = await response.json().catch(() => ({}));
+      setToolOutput(JSON.stringify(data, null, 2));
+    } catch (error) {
+      setToolOutput(error instanceof SyntaxError
+        ? "Input must be valid JSON."
+        : error instanceof Error ? error.message : "Tool execution failed.");
+    } finally {
+      setToolRunning(false);
+    }
+  }
+
   async function runHashGenerator() {
     setHashLoading(true);
     setHashOutput("");
@@ -356,6 +392,7 @@ export default function App() {
       "DNS Lookup",
       "Hash Generator",
       "Agent Console",
+      "Tool Runner",
       "API Docs"
     ];
 
@@ -486,18 +523,19 @@ export default function App() {
                     <div className="tool-card-top"><div className="quick-icon purple"><FileJson /></div><span className="badge success">Available</span></div>
                     <h3>{tool.name ?? "Registered tool"}</h3>
                     <p>{tool.description ?? "Developer utility registered in MAHFAL Tools."}</p>
-                    <button
-                      className="text-action"
-                      onClick={() => navigate(
-                        tool.name === "dns-lookup"
-                          ? "DNS Lookup"
-                          : tool.name === "hash-generator"
-                            ? "Hash Generator"
-                            : "JSON Cleaner"
+                    <div className="tool-card-actions">
+                      <button className="text-action" onClick={() => openToolRunner(tool.name)}>
+                        Run with JSON <span>→</span>
+                      </button>
+                      {["json-cleaner", "dns-lookup", "hash-generator"].includes(tool.name) && (
+                        <button className="text-action" onClick={() => navigate(
+                          tool.name === "dns-lookup" ? "DNS Lookup" :
+                          tool.name === "hash-generator" ? "Hash Generator" : "JSON Cleaner"
+                        )}>
+                          Open utility
+                        </button>
                       )}
-                    >
-                      Open tool <span>→</span>
-                    </button>
+                    </div>
                   </div>
                 )) : <div className="empty-state"><Blocks size={30} /><h3>No tools loaded</h3><p>Check that the API is running and the tool registry is available.</p></div>}
               </div>
@@ -776,6 +814,19 @@ export default function App() {
                   )}
                 </>
               )}
+            </>
+          )}
+
+          {page === "Tool Runner" && (
+            <>
+              <div className="page-heading"><div className="eyebrow">REGISTERED TOOL EXECUTION</div><h1>Tool Runner</h1><p>Execute a registered MAHFAL tool through the authenticated API.</p></div>
+              <div className="editor-card">
+                <div className="editor-toolbar"><div><Code2 size={16} /><strong>TOOL INPUT</strong></div><span className="response-label">{selectedToolName || "No tool selected"}</span></div>
+                <textarea spellCheck={false} value={toolInput} onChange={e => setToolInput(e.target.value)} placeholder='{"key":"value"}' />
+                <div className="editor-footer"><span>Provide JSON matching the selected tool's input schema.</span><button className="primary-button" onClick={runRegisteredTool} disabled={!selectedToolName || toolRunning || !apiOnline}><Play size={15} />{toolRunning ? "Running..." : "Execute tool"}</button></div>
+              </div>
+              <div className="editor-card output-card"><div className="editor-toolbar"><div><CheckCircle2 size={16} /><strong>TOOL RESPONSE</strong></div><span className="response-label">API RESULT</span></div><pre>{toolOutput || "The tool result will appear here..."}</pre></div>
+              <div className="section"><div className="section-heading"><div><h2>Input schema</h2><p>Schema supplied by the registered tool manifest.</p></div></div><div className="docs-card"><pre>{JSON.stringify(tools.find(tool => tool.name === selectedToolName)?.input_schema ?? {}, null, 2)}</pre></div></div>
             </>
           )}
 
