@@ -370,7 +370,17 @@ app.post("/api/agent-bridge/agent-grants/revoke", requireApiToken, (req, res) =>
 });
 
 app.get("/api/tools", requireApiToken, (_req, res) => {
-  res.json({ tools: listTools() });
+  const tools = listTools().map(tool => {
+    const definition = getTool(tool.name);
+    return {
+      ...tool,
+      mode: definition?.manifest.mode,
+      timeout_ms: definition?.manifest.timeout_ms,
+      input_schema: definition?.manifest.input_schema,
+      output_schema: definition?.manifest.output_schema
+    };
+  });
+  res.json({ tools });
 });
 
 app.post("/api/tools/:name", requireApiToken, async (req, res) => {
