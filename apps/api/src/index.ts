@@ -1,6 +1,6 @@
 import express from "express";
 import cors from "cors";
-import { timingSafeEqual } from "node:crypto";
+import { createHmac, timingSafeEqual } from "node:crypto";
 import { getTool, listTools } from "../../../packages/core/registry.js";
 import { runTool } from "../../../packages/core/runner.js";
 import { ToolError } from "../../../packages/core/types.js";
@@ -28,6 +28,7 @@ app.use(cors({
   },
   methods: ["GET", "POST", "OPTIONS"],
   allowedHeaders: ["Authorization", "Content-Type"],
+  credentials: true,
   maxAge: 600
 }));
 
@@ -38,7 +39,57 @@ app.get("/health", (_req, res) => {
   res.json({ status: "ok", service: "mahfal-tools-api" });
 });
 
-// Protect API access with a server-side bearer token.
+const SESSION_COOKIE_NAME = "mahfal_console_session";
+const SESSION_TTL_SECONDS = 8 * 60 * 60;
+
+function isValidBearerToken(req: express.Request, expected: string): boolean {
+  const match = /^Bearer\\s+([^\\s]+)$/i.exec(req.get("authorization") ?? "");
+  const supplied = Buffer.from(match?.[1] ?? "");
+  const expectedBuffer = Buffer.from(expected);
+  return supplied.length === expectedBuffer.length &&
+    timingSafeEqual(supplied, expectedBuffer);
+}
+
+function isValidSessionCookie(req: express.Request, secret: string): boolean {
+  const cookieHeader = req.get("cookie") ?? "";
+  const cookie = cookieHeader.split(";").map(part => part.trim())
+    .find(part => part.startsWith(`${SESSION_COOKIE_NAME}=`));
+  if (!cookie) return false;
+
+  const value = cookie.slice(SESSION_COOKIE_NAME.length + 1);
+  const separator = value.indexOf(".");
+  if (separator < 1) return false;
+  const expiresAt = value.slice(0, separator);
+  if (!/^\\d{10,13}$/.test(expiresAt)) return false;
+  const expiry = Number(expiresAt);
+  const now = Math.floor(Date.now() / 1000);
+  if (!Number.isSafeInteger(expiry) || expiry <= now || expiry > now + SESSION_TTL_SECONDS + 60) return false;
+
+  const supplied = Buffer.from(value.slice(separator + 1), "hex");
+  const expected = createHmac("sha256", secret)
+    .update(`mahfal-console-session:${expiresAt}`)
+    .digest();
+  return supplied.length === expected.length && timingSafeEqual(supplied, expected);
+}
+
+function setConsoleSession(req: express.Request, res: express.Response): void {
+  const secret = process.env.MAHFAL_API_TOKEN!;
+  const expiresAt = String(Math.floor(Date.now() / 1000) + SESSION_TTL_SECONDS);
+  const signature = createHmac("sha256", secret)
+    .update(`mahfal-console-session:${expiresAt}`)
+    .digest("hex");
+  const secure = req.secure || req.get("x-forwarded-proto") === "https";
+  res.cookie(SESSION_COOKIE_NAME, `${expiresAt}.${signature}`, {
+    httpOnly: true,
+    secure,
+    sameSite: "strict",
+    path: "/",
+    maxAge: SESSION_TTL_SECONDS * 1000
+  });
+}
+
+// Browser sessions use a signed, HttpOnly cookie. The API bearer token is
+// exchanged once and is never persisted in browser JavaScript storage.
 function requireApiToken(
   req: express.Request,
   res: express.Response,
@@ -55,29 +106,17 @@ function requireApiToken(
     });
   }
 
-  const match = /^Bearer\s+([^\s]+)$/i.exec(
-    req.get("authorization") ?? ""
-  );
-
-  const supplied = Buffer.from(match?.[1] ?? "");
-  const expectedBuffer = Buffer.from(expected);
-
-  const valid =
-    supplied.length === expectedBuffer.length &&
-    timingSafeEqual(supplied, expectedBuffer);
-
-  if (!valid) {
+  if (!isValidBearerToken(req, expected) && !isValidSessionCookie(req, expected)) {
     return res.status(401).json({
       error: {
         code: "UNAUTHORIZED",
-        message: "A valid bearer token is required."
+        message: "A valid API session is required."
       }
     });
   }
 
   next();
 }
-
 
 function bridgeError(res: express.Response, error: unknown, status = 400) {
   return res.status(status).json({
@@ -89,6 +128,29 @@ function bridgeError(res: express.Response, error: unknown, status = 400) {
 }
 
 const relayClient = () => (options.createRelayClient ?? createRelayConsoleClient)();
+
+// Exchange the bearer token for a short-lived HttpOnly browser session.
+app.post("/api/session", (req, res) => {
+  const expected = process.env.MAHFAL_API_TOKEN;
+  if (!expected || Buffer.byteLength(expected) < 32) {
+    return res.status(503).json({ error: { code: "API_AUTH_NOT_CONFIGURED", message: "API authentication is not configured." } });
+  }
+  if (!isValidBearerToken(req, expected)) {
+    return res.status(401).json({ error: { code: "UNAUTHORIZED", message: "A valid bearer token is required." } });
+  }
+  setConsoleSession(req, res);
+  return res.json({ authenticated: true, expiresIn: SESSION_TTL_SECONDS });
+});
+
+app.get("/api/session", requireApiToken, (_req, res) => {
+  res.json({ authenticated: true });
+});
+
+app.delete("/api/session", (req, res) => {
+  const secure = req.secure || req.get("x-forwarded-proto") === "https";
+  res.clearCookie(SESSION_COOKIE_NAME, { httpOnly: true, secure, sameSite: "strict", path: "/" });
+  res.status(204).end();
+});
 
 // Hosted Agent Relay console endpoints. Only the local API bearer token is
 // accepted from the browser; relay and device credentials stay on this host.
