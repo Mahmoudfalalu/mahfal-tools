@@ -3,7 +3,7 @@ import {
   Activity, Blocks, Braces, CheckCircle2, Code2, Command,
   ExternalLink, FileJson, GitBranch, LayoutDashboard, Menu,
   Play, RefreshCw, Server, Settings, ShieldCheck, Terminal, Globe,
-  X, Zap, Bot, ClipboardList, Send, CircleAlert, LockKeyhole, Check, XCircle
+  X, Zap, Bot, ClipboardList, Send, CircleAlert, LockKeyhole, Check, XCircle, Copy
 } from "lucide-react";
 
 type Page = "Overview" | "Tools Directory" | "JSON Cleaner" | "DNS Lookup" | "Hash Generator" | "Agent Console" | "Tool Runner" | "API Docs";
@@ -48,6 +48,7 @@ export default function App() {
   const [relayDevices, setRelayDevices] = useState<any[]>([]);
   const [relayJobs, setRelayJobs] = useState<any[]>([]);
   const [relaySelectedJob, setRelaySelectedJob] = useState<any>(null);
+  const [jobCopyState, setJobCopyState] = useState("Copy details");
   const [relaySelectedJobId, setRelaySelectedJobId] = useState(() => {
     try { return localStorage.getItem("mahfal-console-selected-job") ?? ""; }
     catch { return ""; }
@@ -302,6 +303,18 @@ export default function App() {
       setRelayError(error instanceof Error ? error.message : "Job submission failed.");
     } finally {
       setRelayBusy(false);
+    }
+  }
+
+  async function copyRelayJobDetails() {
+    if (!relaySelectedJob) return;
+    try {
+      await navigator.clipboard.writeText(JSON.stringify(relaySelectedJob, null, 2));
+      setJobCopyState("Copied");
+      window.setTimeout(() => setJobCopyState("Copy details"), 1800);
+    } catch {
+      setJobCopyState("Copy unavailable");
+      window.setTimeout(() => setJobCopyState("Copy details"), 2200);
     }
   }
 
@@ -821,23 +834,52 @@ export default function App() {
                     </div>
                   </section>
 
-                  {relaySelectedJob && (
-                    <section className="section">
-                      <div className="section-heading"><div><h2>Job details</h2><p>Worker response and approval state.</p></div><button className="text-action" onClick={() => { setRelaySelectedJob(null); setRelaySelectedJobId(""); }}>Close details</button></div>
-                      <div className="relay-detail-card">
-                        <pre>{JSON.stringify(relaySelectedJob, null, 2)}</pre>
-                        {(relaySelectedJob.approvals ?? []).map((approval: any) => (
-                          <div className="relay-approval-row" key={approval.id}>
-                            <div><strong>{approval.action ?? approval.kind ?? "Approval required"}</strong><small>{approval.description ?? approval.reason ?? approval.status ?? "Review the requested action."}</small></div>
-                            <div className="relay-approval-actions">
-                              <button className="approve-button" disabled={relayBusy || approval.status !== "pending"} onClick={() => decideRelayApproval(approval.id, "approved")}><Check size={14} />Approve</button>
-                              <button className="reject-button" disabled={relayBusy || approval.status !== "pending"} onClick={() => decideRelayApproval(approval.id, "rejected")}><XCircle size={14} />Reject</button>
-                            </div>
+                  {relaySelectedJob && (() => {
+                    const job = relaySelectedJob.job ?? relaySelectedJob;
+                    const result = job.result ?? {};
+                    const status = String(job.status ?? "unknown").toLowerCase();
+                    const approvals = relaySelectedJob.approvals ?? [];
+                    return (
+                      <section className="section">
+                        <div className="section-heading">
+                          <div><h2>Job execution report</h2><p>Readable status, requested operation, worker output and approval decisions.</p></div>
+                          <div className="relay-detail-actions">
+                            <button className="secondary-button" onClick={copyRelayJobDetails}><Copy size={15} />{jobCopyState}</button>
+                            <button className="text-action" onClick={() => { setRelaySelectedJob(null); setRelaySelectedJobId(""); }}>Close details</button>
                           </div>
-                        ))}
-                      </div>
-                    </section>
-                  )}
+                        </div>
+                        <div className="relay-detail-card relay-readable-report">
+                          <div className="relay-report-heading">
+                            <div><span className="relay-report-label">EXECUTION STATUS</span><strong className={status === "completed" || status === "succeeded" ? "relay-report-success" : status === "failed" ? "relay-report-failure" : ""}>{status.replace(/[_-]/g, " ")}</strong></div>
+                            <small>{job.kind ?? "Worker job"} · {job.workspace ?? "Unknown workspace"}</small>
+                          </div>
+                          <div className="relay-report-grid">
+                            <div><small>Job ID</small><code>{job.id ?? job.job_id ?? "Unavailable"}</code></div>
+                            <div><small>Created</small><span>{job.created_at ? new Date(job.created_at).toLocaleString() : "Unavailable"}</span></div>
+                            <div><small>Last updated</small><span>{job.updated_at ? new Date(job.updated_at).toLocaleString() : "Unavailable"}</span></div>
+                            <div><small>Exit code</small><span>{result.exit_code ?? (job.error ? "Not successful" : "Not reported")}</span></div>
+                          </div>
+                          {job.payload && <div className="relay-report-block"><h3>Requested operation</h3><pre>{JSON.stringify(job.payload, null, 2)}</pre></div>}
+                          {job.error && <div className="relay-report-block relay-report-error"><h3>What went wrong</h3><p>{job.error}</p></div>}
+                          {result.stdout && <div className="relay-report-block"><h3>Standard output</h3><pre>{result.stdout}</pre></div>}
+                          {result.stderr && <div className="relay-report-block relay-report-error"><h3>Diagnostics / standard error</h3><pre>{result.stderr}</pre></div>}
+                          {!job.error && !result.stdout && !result.stderr && <div className="relay-report-block"><h3>Worker response</h3><p>{status === "completed" ? "The worker completed the operation without additional output." : "The worker has not reported output yet."}</p></div>}
+                          <div className="relay-report-block"><h3>Approval state</h3>
+                            {approvals.length ? approvals.map((approval: any) => (
+                              <div className="relay-approval-row" key={approval.id}>
+                                <div><strong>{approval.action ?? approval.kind ?? "Approval required"}</strong><small>{approval.description ?? approval.reason ?? "Review the requested action."}</small></div>
+                                <div className="relay-approval-actions">
+                                  <span className="badge neutral">{approval.status ?? "Unknown"}</span>
+                                  <button className="approve-button" disabled={relayBusy || approval.status !== "pending"} onClick={() => decideRelayApproval(approval.id, "approved")}><Check size={14} />Approve</button>
+                                  <button className="reject-button" disabled={relayBusy || approval.status !== "pending"} onClick={() => decideRelayApproval(approval.id, "rejected")}><XCircle size={14} />Reject</button>
+                                </div>
+                              </div>
+                            )) : <p>No approval required for this job.</p>}
+                          </div>
+                        </div>
+                      </section>
+                    );
+                  })()}
                 </>
               )}
             </>
