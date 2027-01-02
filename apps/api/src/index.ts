@@ -152,8 +152,8 @@ app.delete("/api/session", (req, res) => {
   res.status(204).end();
 });
 
-// Hosted Agent Relay console endpoints. Only the local API bearer token is
-// accepted from the browser; relay and device credentials stay on this host.
+// Hosted Agent Relay console endpoints accept the local API bearer token or
+// its signed browser session; relay and device credentials stay on this host.
 app.get("/api/agent-relay/devices", requireApiToken, async (_req, res) => {
   try {
     return res.json(await relayClient().listDevices());
