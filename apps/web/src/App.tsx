@@ -3,10 +3,10 @@ import {
   Activity, Blocks, Braces, CheckCircle2, Code2, Command,
   ExternalLink, FileJson, GitBranch, LayoutDashboard, Menu,
   Play, RefreshCw, Server, Settings, ShieldCheck, Terminal, Globe,
-  X, Zap
+  X, Zap, Bot, ClipboardList, Send, CircleAlert, LockKeyhole, Check, XCircle
 } from "lucide-react";
 
-type Page = "Overview" | "Tools Directory" | "JSON Cleaner" | "DNS Lookup" | "Hash Generator" | "API Docs";
+type Page = "Overview" | "Tools Directory" | "JSON Cleaner" | "DNS Lookup" | "Hash Generator" | "Agent Console" | "API Docs";
 
 export default function App() {
   const [page, setPage] = useState<Page>("Overview");
@@ -25,6 +25,20 @@ export default function App() {
   const [hashAlgorithm, setHashAlgorithm] = useState("sha256");
   const [hashOutput, setHashOutput] = useState("");
   const [hashLoading, setHashLoading] = useState(false);
+  const [relayToken, setRelayToken] = useState("");
+  const [relayAuthenticated, setRelayAuthenticated] = useState(false);
+  const [relayLoading, setRelayLoading] = useState(false);
+  const [relayBusy, setRelayBusy] = useState(false);
+  const [relayError, setRelayError] = useState("");
+  const [relayDevices, setRelayDevices] = useState<any[]>([]);
+  const [relayJobs, setRelayJobs] = useState<any[]>([]);
+  const [relaySelectedJob, setRelaySelectedJob] = useState<any>(null);
+  const [relayKind, setRelayKind] = useState("diagnose");
+  const [relayWorkspace, setRelayWorkspace] = useState("mahfal-tools");
+  const [relayFilePath, setRelayFilePath] = useState("README.md");
+  const [relayEditContent, setRelayEditContent] = useState("");
+  const [relayEditMode, setRelayEditMode] = useState("replace");
+  const [relaySuite, setRelaySuite] = useState("all");
 
   async function checkAPI() {
     try {
@@ -96,6 +110,131 @@ export default function App() {
     }
   }
 
+  async function relayRequest(path: string, init: RequestInit = {}) {
+    const response = await fetch(path, {
+      ...init,
+      headers: {
+        Authorization: `Bearer ${relayToken.trim()}`,
+        ...(init.body ? { "Content-Type": "application/json" } : {}),
+        ...(init.headers ?? {})
+      }
+    });
+    const data = await response.json().catch(() => ({}));
+    if (!response.ok) {
+      if (response.status === 401) setRelayAuthenticated(false);
+      throw new Error(data?.error?.message ?? `Request failed (HTTP ${response.status}).`);
+    }
+    return data;
+  }
+
+  async function connectRelay() {
+    if (relayToken.trim().length < 32) {
+      setRelayError("Enter the MAHFAL API bearer token (at least 32 characters).");
+      return;
+    }
+    setRelayLoading(true);
+    setRelayError("");
+    try {
+      const [devices, jobs] = await Promise.all([
+        relayRequest("/api/agent-relay/devices"),
+        relayRequest("/api/agent-relay/jobs?limit=20")
+      ]);
+      setRelayDevices(devices.devices ?? []);
+      setRelayJobs(jobs.jobs ?? []);
+      setRelayAuthenticated(true);
+    } catch (error) {
+      setRelayAuthenticated(false);
+      setRelayError(error instanceof Error ? error.message : "Unable to connect to MAHFAL Agent Relay.");
+    } finally {
+      setRelayLoading(false);
+    }
+  }
+
+  async function refreshRelay() {
+    setRelayLoading(true);
+    setRelayError("");
+    try {
+      const [devices, jobs] = await Promise.all([
+        relayRequest("/api/agent-relay/devices"),
+        relayRequest("/api/agent-relay/jobs?limit=20")
+      ]);
+      setRelayDevices(devices.devices ?? []);
+      setRelayJobs(jobs.jobs ?? []);
+      if (relaySelectedJob?.id) {
+        const detail = await relayRequest(`/api/agent-relay/jobs/${encodeURIComponent(relaySelectedJob.id)}`);
+        setRelaySelectedJob(detail);
+      }
+    } catch (error) {
+      setRelayError(error instanceof Error ? error.message : "Unable to refresh relay data.");
+    } finally {
+      setRelayLoading(false);
+    }
+  }
+
+  async function submitRelayJob() {
+    let payload: Record<string, unknown> = {};
+    if (relayKind === "inspect") payload = { file_path: relayFilePath };
+    if (relayKind === "edit") payload = { file_path: relayFilePath, content: relayEditContent, mode: relayEditMode };
+    if (relayKind === "test") payload = { suite: relaySuite };
+    if ((relayKind === "test" || relayKind === "build") && relayWorkspace !== "mahfal-tools") {
+      setRelayError("Tests and builds are currently restricted to mahfal-tools.");
+      return;
+    }
+    setRelayBusy(true);
+    setRelayError("");
+    try {
+      await relayRequest("/api/agent-relay/jobs", {
+        method: "POST",
+        body: JSON.stringify({ kind: relayKind, workspace: relayWorkspace, payload })
+      });
+      await refreshRelay();
+    } catch (error) {
+      setRelayError(error instanceof Error ? error.message : "Job submission failed.");
+    } finally {
+      setRelayBusy(false);
+    }
+  }
+
+  async function openRelayJob(jobId: string) {
+    setRelayLoading(true);
+    setRelayError("");
+    try {
+      setRelaySelectedJob(await relayRequest(`/api/agent-relay/jobs/${encodeURIComponent(jobId)}`));
+    } catch (error) {
+      setRelayError(error instanceof Error ? error.message : "Unable to load job.");
+    } finally {
+      setRelayLoading(false);
+    }
+  }
+
+  async function decideRelayApproval(approvalId: string, decision: "approved" | "rejected") {
+    const verb = decision === "approved" ? "APPROVE" : "REJECT";
+    if (!window.confirm(`${verb} this exact MAHFAL worker approval? Review the action details before continuing.`)) return;
+    setRelayBusy(true);
+    setRelayError("");
+    try {
+      await relayRequest(`/api/agent-relay/approvals/${encodeURIComponent(approvalId)}/decision`, {
+        method: "POST",
+        body: JSON.stringify({ decision })
+      });
+      if (relaySelectedJob?.job?.id) await openRelayJob(relaySelectedJob.job.id);
+      await refreshRelay();
+    } catch (error) {
+      setRelayError(error instanceof Error ? error.message : "Approval decision failed.");
+    } finally {
+      setRelayBusy(false);
+    }
+  }
+
+  function disconnectRelay() {
+    setRelayAuthenticated(false);
+    setRelayToken("");
+    setRelayDevices([]);
+    setRelayJobs([]);
+    setRelaySelectedJob(null);
+    setRelayError("");
+  }
+
   async function runHashGenerator() {
     setHashLoading(true);
     setHashOutput("");
@@ -125,6 +264,7 @@ export default function App() {
     { name: "JSON Cleaner" as Page, icon: FileJson },
     { name: "DNS Lookup" as Page, icon: Globe },
     { name: "Hash Generator" as Page, icon: ShieldCheck },
+    { name: "Agent Console" as Page, icon: Bot },
     { name: "API Docs" as Page, icon: Code2 }
   ];
 
@@ -135,6 +275,7 @@ export default function App() {
       "JSON Cleaner",
       "DNS Lookup",
       "Hash Generator",
+      "Agent Console",
       "API Docs"
     ];
 
@@ -422,6 +563,139 @@ export default function App() {
                 </div>
                 <pre>{hashOutput || "Your generated hash will appear here..."}</pre>
               </div>
+            </>
+          )}
+
+          {page === "Agent Console" && (
+            <>
+              <div className="page-heading">
+                <div className="eyebrow">REMOTE WORKSPACE CONTROL</div>
+                <h1>MAHFAL Agent Console</h1>
+                <p>Control your paired Termux worker through the authenticated hosted relay.</p>
+              </div>
+
+              {!relayAuthenticated ? (
+                <div className="relay-auth-card">
+                  <div className="relay-auth-icon"><LockKeyhole size={22} /></div>
+                  <h2>Connect to your MAHFAL API</h2>
+                  <p>Enter the API bearer token configured on your own MAHFAL Tools host. It is kept in page memory only and is not saved to browser storage.</p>
+                  <label htmlFor="relay-api-token">API bearer token</label>
+                  <input id="relay-api-token" className="relay-token-input" type="password" autoComplete="off" value={relayToken} onChange={e => setRelayToken(e.target.value)} placeholder="Paste your MAHFAL_API_TOKEN" />
+                  {relayError && <div className="relay-error"><CircleAlert size={16} />{relayError}</div>}
+                  <button className="primary-button" onClick={connectRelay} disabled={relayLoading || relayToken.trim().length < 32}>
+                    <LockKeyhole size={15} /> {relayLoading ? "Connecting..." : "Connect securely"}
+                  </button>
+                  <small>Do not paste PocketAgent, device or worker credentials here.</small>
+                </div>
+              ) : (
+                <>
+                  <div className="relay-toolbar">
+                    <div className="relay-connected"><span className="status-dot online" /> Authenticated API session</div>
+                    <div className="relay-toolbar-actions">
+                      <button className="secondary-button" onClick={refreshRelay} disabled={relayLoading}><RefreshCw size={15} /> Refresh</button>
+                      <button className="secondary-button" onClick={disconnectRelay}>Disconnect</button>
+                    </div>
+                  </div>
+
+                  {relayError && <div className="relay-error relay-error-wide"><CircleAlert size={16} />{relayError}</div>}
+
+                  <div className="stats-grid relay-stats">
+                    <div className="stat-card"><div className="stat-icon purple"><Server /></div><div className="stat-label">PAIRED DEVICES</div><div className="stat-value">{relayDevices.length}</div><div className="stat-note">Visible to configured relay credential</div></div>
+                    <div className="stat-card"><div className="stat-icon blue"><ClipboardList /></div><div className="stat-label">RECENT JOBS</div><div className="stat-value">{relayJobs.length}</div><div className="stat-note">Latest 20 relay jobs</div></div>
+                    <div className="stat-card"><div className="stat-icon green"><Activity /></div><div className="stat-label">RELAY ACCESS</div><div className="stat-value">Ready</div><div className="stat-note">Authenticated requests enabled</div></div>
+                    <div className="stat-card"><div className="stat-icon orange"><ShieldCheck /></div><div className="stat-label">EXECUTION POLICY</div><div className="stat-value">Scoped</div><div className="stat-note">Worker and workspace grants apply</div></div>
+                  </div>
+
+                  <section className="section">
+                    <div className="section-heading"><div><h2>Paired devices</h2><p>Device tokens are never displayed by this console.</p></div></div>
+                    <div className="relay-device-grid">
+                      {relayDevices.length ? relayDevices.map((device, index) => (
+                        <div className="relay-device-card" key={device.id ?? index}>
+                          <div className="relay-device-heading"><div className="quick-icon blue"><Terminal /></div><span className="badge success">{device.status ?? device.state ?? "Paired"}</span></div>
+                          <strong>{device.label ?? device.name ?? "Termux device"}</strong>
+                          <small>{device.id ?? "Device ID unavailable"}</small>
+                        </div>
+                      )) : <div className="empty-state"><Server size={26} /><h3>No devices returned</h3><p>Check the relay credential's device permissions.</p></div>}
+                    </div>
+                  </section>
+
+                  <section className="section">
+                    <div className="section-heading"><div><h2>Submit a worker job</h2><p>Only fixed, validated job types are accepted. Shell commands are not supported.</p></div></div>
+                    <div className="relay-submit-card">
+                      <div className="relay-form-grid">
+                        <label>Workspace
+                          <select value={relayWorkspace} onChange={e => setRelayWorkspace(e.target.value)}>
+                            <option value="mahfal-tools">mahfal-tools</option>
+                            <option value="mahfal-ai">mahfal-ai</option>
+                          </select>
+                        </label>
+                        <label>Operation
+                          <select value={relayKind} onChange={e => setRelayKind(e.target.value)}>
+                            <option value="diagnose">Diagnose</option>
+                            <option value="inspect">Inspect file</option>
+                            <option value="edit">Edit file</option>
+                            <option value="test">Run tests</option>
+                            <option value="build">Build</option>
+                          </select>
+                        </label>
+                      </div>
+                      {(relayKind === "inspect" || relayKind === "edit") && (
+                        <label className="relay-field">Relative file path
+                          <input value={relayFilePath} onChange={e => setRelayFilePath(e.target.value)} placeholder="README.md" />
+                        </label>
+                      )}
+                      {relayKind === "edit" && (
+                        <>
+                          <label className="relay-field">Edit mode
+                            <select value={relayEditMode} onChange={e => setRelayEditMode(e.target.value)}><option value="replace">Replace existing file</option><option value="create">Create new file</option></select>
+                          </label>
+                          <label className="relay-field">New file content
+                            <textarea value={relayEditContent} onChange={e => setRelayEditContent(e.target.value)} maxLength={131072} placeholder="Enter the complete file content (maximum 128 KB)." />
+                          </label>
+                        </>
+                      )}
+                      {relayKind === "test" && (
+                        <label className="relay-field">Test suite
+                          <select value={relaySuite} onChange={e => setRelaySuite(e.target.value)}><option value="all">All tests</option><option value="agent-bridge">Agent Bridge tests</option></select>
+                        </label>
+                      )}
+                      {(relayKind === "test" || relayKind === "build") && relayWorkspace !== "mahfal-tools" && <div className="relay-notice">Tests and builds are currently restricted to mahfal-tools.</div>}
+                      <div className="relay-submit-footer"><span>Job identity: chatgpt · Approval gates remain active.</span><button className="primary-button" onClick={submitRelayJob} disabled={relayBusy || ((relayKind === "test" || relayKind === "build") && relayWorkspace !== "mahfal-tools")}><Send size={15} />{relayBusy ? "Submitting..." : "Queue job"}</button></div>
+                    </div>
+                  </section>
+
+                  <section className="section">
+                    <div className="section-heading"><div><h2>Recent jobs</h2><p>Select a job to inspect its status, result and approval records.</p></div></div>
+                    <div className="relay-jobs-card">
+                      {relayJobs.length ? relayJobs.map((job, index) => {
+                        const id = job.id ?? job.job_id;
+                        return <button className="relay-job-row" key={id ?? index} onClick={() => id && openRelayJob(id)}>
+                          <div><strong>{job.kind ?? "Agent job"}</strong><small>{job.workspace ?? "Workspace"} · {id ?? "No job ID"}</small></div>
+                          <span className={`badge ${["completed","succeeded","success"].includes(String(job.status).toLowerCase()) ? "success" : "neutral"}`}>{job.status ?? "Queued"}</span>
+                        </button>;
+                      }) : <div className="empty-state"><ClipboardList size={26} /><h3>No recent jobs</h3><p>Submit a job to see it here.</p></div>}
+                    </div>
+                  </section>
+
+                  {relaySelectedJob && (
+                    <section className="section">
+                      <div className="section-heading"><div><h2>Job details</h2><p>Worker response and approval state.</p></div><button className="text-action" onClick={() => setRelaySelectedJob(null)}>Close details</button></div>
+                      <div className="relay-detail-card">
+                        <pre>{JSON.stringify(relaySelectedJob, null, 2)}</pre>
+                        {(relaySelectedJob.approvals ?? []).map((approval: any) => (
+                          <div className="relay-approval-row" key={approval.id}>
+                            <div><strong>{approval.action ?? approval.kind ?? "Approval required"}</strong><small>{approval.description ?? approval.reason ?? approval.status ?? "Review the requested action."}</small></div>
+                            <div className="relay-approval-actions">
+                              <button className="approve-button" disabled={relayBusy || approval.status !== "pending"} onClick={() => decideRelayApproval(approval.id, "approved")}><Check size={14} />Approve</button>
+                              <button className="reject-button" disabled={relayBusy || approval.status !== "pending"} onClick={() => decideRelayApproval(approval.id, "rejected")}><XCircle size={14} />Reject</button>
+                            </div>
+                          </div>
+                        ))}
+                      </div>
+                    </section>
+                  )}
+                </>
+              )}
             </>
           )}
 
