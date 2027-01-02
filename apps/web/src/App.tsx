@@ -20,7 +20,10 @@ export default function App() {
   });
   const [apiOnline, setApiOnline] = useState(false);
   const [tools, setTools] = useState<any[]>([]);
-  const [selectedToolName, setSelectedToolName] = useState("");
+  const [selectedToolName, setSelectedToolName] = useState(() => {
+    try { return localStorage.getItem("mahfal-console-selected-tool") ?? ""; }
+    catch { return ""; }
+  });
   const [toolInput, setToolInput] = useState("{}");
   const [toolOutput, setToolOutput] = useState("");
   const [toolRunning, setToolRunning] = useState(false);
@@ -83,6 +86,15 @@ export default function App() {
     const timer = setInterval(checkAPI, 10000);
     return () => clearInterval(timer);
   }, []);
+
+  useEffect(() => {
+    try {
+      if (selectedToolName) localStorage.setItem("mahfal-console-selected-tool", selectedToolName);
+      else localStorage.removeItem("mahfal-console-selected-tool");
+    } catch {
+      // Tool selection persistence is optional when browser storage is unavailable.
+    }
+  }, [selectedToolName]);
 
   useEffect(() => {
     try {
