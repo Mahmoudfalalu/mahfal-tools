@@ -45,6 +45,10 @@ export default function App() {
   const [relayDevices, setRelayDevices] = useState<any[]>([]);
   const [relayJobs, setRelayJobs] = useState<any[]>([]);
   const [relaySelectedJob, setRelaySelectedJob] = useState<any>(null);
+  const [relaySelectedJobId, setRelaySelectedJobId] = useState(() => {
+    try { return localStorage.getItem("mahfal-console-selected-job") ?? ""; }
+    catch { return ""; }
+  });
   const [relayKind, setRelayKind] = useState("diagnose");
   const [relayWorkspace, setRelayWorkspace] = useState("mahfal-tools");
   const [relayFilePath, setRelayFilePath] = useState("README.md");
@@ -79,6 +83,15 @@ export default function App() {
     const timer = setInterval(checkAPI, 10000);
     return () => clearInterval(timer);
   }, []);
+
+  useEffect(() => {
+    try {
+      if (relaySelectedJobId) localStorage.setItem("mahfal-console-selected-job", relaySelectedJobId);
+      else localStorage.removeItem("mahfal-console-selected-job");
+    } catch {
+      // Selected-job persistence is optional when browser storage is unavailable.
+    }
+  }, [relaySelectedJobId]);
 
   useEffect(() => {
     try {
@@ -187,7 +200,7 @@ export default function App() {
       ]);
       setRelayDevices(devices.devices ?? []);
       setRelayJobs(jobs.jobs ?? []);
-      const selectedId = relaySelectedJob?.job?.id ?? relaySelectedJob?.job?.job_id ?? relaySelectedJob?.id;
+      const selectedId = relaySelectedJob?.job?.id ?? relaySelectedJob?.job?.job_id ?? relaySelectedJob?.id ?? relaySelectedJobId;
       if (selectedId) {
         const detail = await relayRequest(`/api/agent-relay/jobs/${encodeURIComponent(selectedId)}`);
         setRelaySelectedJob(detail);
@@ -219,7 +232,7 @@ export default function App() {
     if (!relayAuthenticated) return;
     let active = true;
     let inFlight = false;
-    const selectedId = relaySelectedJob?.job?.id ?? relaySelectedJob?.job?.job_id ?? relaySelectedJob?.id;
+    const selectedId = relaySelectedJob?.job?.id ?? relaySelectedJob?.job?.job_id ?? relaySelectedJob?.id ?? relaySelectedJobId;
     const poll = async () => {
       if (inFlight) return;
       inFlight = true;
@@ -254,7 +267,7 @@ export default function App() {
     };
     const timer = window.setInterval(() => { void poll(); }, 4000);
     return () => { active = false; window.clearInterval(timer); };
-  }, [relayAuthenticated, relaySelectedJob?.job?.id, relaySelectedJob?.job?.job_id, relaySelectedJob?.id]);
+  }, [relayAuthenticated, relaySelectedJob?.job?.id, relaySelectedJob?.job?.job_id, relaySelectedJob?.id, relaySelectedJobId]);
 
   async function submitRelayJob() {
     let payload: Record<string, unknown> = {};
@@ -281,6 +294,7 @@ export default function App() {
   }
 
   async function openRelayJob(jobId: string) {
+    setRelaySelectedJobId(jobId);
     setRelayLoading(true);
     setRelayError("");
     try {
@@ -797,7 +811,7 @@ export default function App() {
 
                   {relaySelectedJob && (
                     <section className="section">
-                      <div className="section-heading"><div><h2>Job details</h2><p>Worker response and approval state.</p></div><button className="text-action" onClick={() => setRelaySelectedJob(null)}>Close details</button></div>
+                      <div className="section-heading"><div><h2>Job details</h2><p>Worker response and approval state.</p></div><button className="text-action" onClick={() => { setRelaySelectedJob(null); setRelaySelectedJobId(""); }}>Close details</button></div>
                       <div className="relay-detail-card">
                         <pre>{JSON.stringify(relaySelectedJob, null, 2)}</pre>
                         {(relaySelectedJob.approvals ?? []).map((approval: any) => (
