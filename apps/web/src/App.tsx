@@ -112,9 +112,8 @@ export default function App() {
 
   async function relayRequest(path: string, init: RequestInit = {}) {
     const headers = new Headers(init.headers);
-    headers.set("Authorization", `Bearer ${relayToken.trim()}`);
     if (init.body) headers.set("Content-Type", "application/json");
-    const response = await fetch(path, { ...init, headers });
+    const response = await fetch(path, { ...init, headers, credentials: "same-origin" });
     const data = await response.json().catch(() => ({}));
     if (!response.ok) {
       if (response.status === 401) setRelayAuthenticated(false);
@@ -131,6 +130,15 @@ export default function App() {
     setRelayLoading(true);
     setRelayError("");
     try {
+      const sessionResponse = await fetch("/api/session", {
+        method: "POST",
+        headers: { Authorization: `Bearer ${relayToken.trim()}` },
+        credentials: "same-origin"
+      });
+      const sessionData = await sessionResponse.json().catch(() => ({}));
+      if (!sessionResponse.ok) {
+        throw new Error(sessionData?.error?.message ?? `Session login failed (HTTP ${sessionResponse.status}).`);
+      }
       const [devices, jobs] = await Promise.all([
         relayRequest("/api/agent-relay/devices"),
         relayRequest("/api/agent-relay/jobs?limit=20")
@@ -138,7 +146,9 @@ export default function App() {
       setRelayDevices(devices.devices ?? []);
       setRelayJobs(jobs.jobs ?? []);
       setRelayAuthenticated(true);
+      setRelayToken("");
     } catch (error) {
+      await fetch("/api/session", { method: "DELETE", credentials: "same-origin" }).catch(() => undefined);
       setRelayAuthenticated(false);
       setRelayError(error instanceof Error ? error.message : "Unable to connect to MAHFAL Agent Relay.");
     } finally {
@@ -167,6 +177,62 @@ export default function App() {
       setRelayLoading(false);
     }
   }
+
+  useEffect(() => {
+    let active = true;
+    void (async () => {
+      try {
+        const response = await fetch("/api/session", { credentials: "same-origin" });
+        if (!response.ok || !active) return;
+        setRelayAuthenticated(true);
+        await refreshRelay();
+      } catch {
+        if (active) setRelayAuthenticated(false);
+      }
+    })();
+    return () => { active = false; };
+  }, []);
+
+  useEffect(() => {
+    if (!relayAuthenticated) return;
+    let active = true;
+    let inFlight = false;
+    const selectedId = relaySelectedJob?.job?.id ?? relaySelectedJob?.job?.job_id ?? relaySelectedJob?.id;
+    const poll = async () => {
+      if (inFlight) return;
+      inFlight = true;
+      try {
+        const [devicesResponse, jobsResponse] = await Promise.all([
+          fetch("/api/agent-relay/devices", { credentials: "same-origin" }),
+          fetch("/api/agent-relay/jobs?limit=20", { credentials: "same-origin" })
+        ]);
+        if (!active) return;
+        if (devicesResponse.status === 401 || jobsResponse.status === 401) {
+          setRelayAuthenticated(false);
+          setRelayError("Your console session expired. Please reconnect.");
+          return;
+        }
+        if (!devicesResponse.ok || !jobsResponse.ok) {
+          throw new Error("Unable to refresh Agent Relay data.");
+        }
+        const [devices, jobs] = await Promise.all([devicesResponse.json(), jobsResponse.json()]);
+        if (!active) return;
+        setRelayDevices(devices.devices ?? []);
+        setRelayJobs(jobs.jobs ?? []);
+        if (selectedId) {
+          const detailResponse = await fetch(`/api/agent-relay/jobs/${encodeURIComponent(selectedId)}`, { credentials: "same-origin" });
+          if (detailResponse.ok && active) setRelaySelectedJob(await detailResponse.json());
+          else if (detailResponse.status === 401 && active) setRelayAuthenticated(false);
+        }
+      } catch (error) {
+        if (active) setRelayError(error instanceof Error ? error.message : "Background refresh failed.");
+      } finally {
+        inFlight = false;
+      }
+    };
+    const timer = window.setInterval(() => { void poll(); }, 4000);
+    return () => { active = false; window.clearInterval(timer); };
+  }, [relayAuthenticated, relaySelectedJob?.job?.id, relaySelectedJob?.job?.job_id, relaySelectedJob?.id]);
 
   async function submitRelayJob() {
     let payload: Record<string, unknown> = {};
@@ -224,6 +290,7 @@ export default function App() {
   }
 
   function disconnectRelay() {
+    void fetch("/api/session", { method: "DELETE", credentials: "same-origin" });
     setRelayAuthenticated(false);
     setRelayToken("");
     setRelayDevices([]);
