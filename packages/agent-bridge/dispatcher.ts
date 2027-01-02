@@ -398,7 +398,7 @@ export async function dispatchAgentJob(job: AgentJob, signal?: AbortSignal) {
       }
       const args = job.payload.suite === "all"
         ? [vitestEntry, "run"]
-        : [vitestEntry, "run", "tests/agent-job-store.test.ts", "tests/agent-bridge-*.test.ts"];
+        : [vitestEntry, "run", "tests/agent-job-store.test.ts", "tests/agent-bridge-*.test.ts", "tests/agent-relay-console-*.test.ts"];
       return runCommand(job.workspace, process.execPath, args, signal);
     }
 
