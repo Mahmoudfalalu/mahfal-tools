@@ -75,7 +75,7 @@ function validWorkspace(value: unknown): value is typeof WORKSPACES[number] {
 
 function validPath(value: unknown): value is string {
   if (typeof value !== "string" || value.length === 0 || value.length > 512 ||
-      value.startsWith("/") || value.includes("\\\\")) return false;
+      value.startsWith("/") || value.includes("\\")) return false;
   const blocked = new Set([
     ".git", ".env", ".ssh", ".gnupg", "node_modules", "__pycache__",
     "venv", ".venv", "secrets", "credentials", "backups", "models", "data", "logs"
