@@ -230,8 +230,9 @@ function exactObject(value: unknown, keys: string[]) {
   }
 }
 
-async function runNpm(
+async function runCommand(
   workspace: AgentWorkspace,
+  executable: string,
   args: string[],
   signal?: AbortSignal
 ) {
@@ -288,7 +289,7 @@ async function runNpm(
       }, COMMAND_TIMEOUT_MS);
       timeout.unref();
 
-      child = spawn("npm", args, {
+      child = spawn(executable, args, {
         cwd,
         env,
         detached: process.platform !== "win32",
@@ -390,15 +391,20 @@ export async function dispatchAgentJob(job: AgentJob, signal?: AbortSignal) {
       if (job.payload.suite !== "all" && job.payload.suite !== "agent-bridge") {
         throw new Error("Test suite must be all or agent-bridge.");
       }
+      const cwd = getWorkspaceRoot(job.workspace);
+      const vitestEntry = resolve(cwd, "node_modules/vitest/vitest.mjs");
+      if (!existsSync(vitestEntry) || !lstatSync(vitestEntry).isFile()) {
+        throw new Error("Local Vitest JavaScript entry point was not found.");
+      }
       const args = job.payload.suite === "all"
-        ? ["test"]
-        : ["test", "--", "tests/agent-job-store.test.ts"];
-      return runNpm(job.workspace, args, signal);
+        ? [vitestEntry, "run"]
+        : [vitestEntry, "run", "tests/agent-job-store.test.ts", "tests/agent-bridge-*.test.ts"];
+      return runCommand(job.workspace, process.execPath, args, signal);
     }
 
     case "build": {
       exactObject(job.payload, []);
-      return runNpm(job.workspace, ["run", "build"], signal);
+      return runCommand(job.workspace, "npm", ["run", "build"], signal);
     }
 
     case "diagnose": {
