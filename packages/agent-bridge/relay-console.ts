@@ -17,21 +17,37 @@ const AGENT_ID = "chatgpt";
 const WORKSPACES = ["mahfal-tools", "mahfal-ai"] as const;
 const JOB_KINDS = ["inspect", "edit", "test", "build", "diagnose"] as const;
 
-function readPrivateSecret(filename: string): string {
-  const directory = resolve(homedir(), ".config", "mahfal-tools");
-  const path = resolve(directory, filename);
+/** Reject unsafe config and credential directories before opening any secret file. */
+export function assertPrivateCredentialDirectories(configDirectory: string, directory: string): void {
+  let configInfo;
   let directoryInfo;
+  try {
+    configInfo = lstatSync(configDirectory);
+    directoryInfo = lstatSync(directory);
+  } catch {
+    throw new Error("Relay credentials are not configured on this host.");
+  }
+  if (!configInfo.isDirectory() || configInfo.isSymbolicLink() ||
+      (configInfo.mode & 0o077) !== 0 ||
+      !directoryInfo.isDirectory() || directoryInfo.isSymbolicLink() ||
+      (directoryInfo.mode & 0o077) !== 0) {
+    throw new Error("Relay credential directories must be regular, owner-only resources.");
+  }
+}
+
+function readPrivateSecret(filename: string): string {
+  const configDirectory = resolve(homedir(), ".config");
+  const directory = resolve(configDirectory, "mahfal-tools");
+  const path = resolve(directory, filename);
+  assertPrivateCredentialDirectories(configDirectory, directory);
   let info;
   try {
-    directoryInfo = lstatSync(directory);
     info = lstatSync(path);
   } catch {
     throw new Error("Relay credentials are not configured on this host.");
   }
-  if (!directoryInfo.isDirectory() || directoryInfo.isSymbolicLink() ||
-      (directoryInfo.mode & 0o077) !== 0 ||
-      !info.isFile() || info.isSymbolicLink() || (info.mode & 0o077) !== 0) {
-    throw new Error("Relay credential directory and files must be regular, owner-only resources.");
+  if (!info.isFile() || info.isSymbolicLink() || (info.mode & 0o077) !== 0) {
+    throw new Error("Relay credential files must be regular, owner-only resources.");
   }
   const value = readFileSync(path, "utf8").trim();
   if (value.length < 32 || value.length > 256 || value.split("").some((character) => character.charCodeAt(0) <= 32 || character.charCodeAt(0) === 127)) {
@@ -59,7 +75,7 @@ function validWorkspace(value: unknown): value is typeof WORKSPACES[number] {
 
 function validPath(value: unknown): value is string {
   if (typeof value !== "string" || value.length === 0 || value.length > 512 ||
-      value.startsWith("/") || value.includes("\\")) return false;
+      value.startsWith("/") || value.includes("\\\\")) return false;
   const blocked = new Set([
     ".git", ".env", ".ssh", ".gnupg", "node_modules", "__pycache__",
     "venv", ".venv", "secrets", "credentials", "backups", "models", "data", "logs"
