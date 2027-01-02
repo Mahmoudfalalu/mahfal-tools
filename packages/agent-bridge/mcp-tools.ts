@@ -25,15 +25,24 @@ const WORKSPACES = ["mahfal-tools", "mahfal-ai"] as const;
 const JOB_KINDS = ["inspect", "edit", "test", "build", "diagnose"] as const;
 
 function readPrivateSecret(filename: string): string {
-  const path = resolve(homedir(), ".config", "mahfal-tools", filename);
+  const configDirectory = resolve(homedir(), ".config");
+  const directory = resolve(configDirectory, "mahfal-tools");
+  const path = resolve(directory, filename);
+  let configInfo;
+  let directoryInfo;
   let info;
   try {
+    configInfo = lstatSync(configDirectory);
+    directoryInfo = lstatSync(directory);
     info = lstatSync(path);
   } catch {
-    throw new Error(`Required private relay credential file is missing: ${filename}.`);
+    throw new Error(`Required private relay credential file or directory is missing: ${filename}.`);
   }
-  if (!info.isFile() || info.isSymbolicLink() || (info.mode & 0o077) !== 0) {
-    throw new Error(`Relay credential file ${filename} must be a regular file with owner-only permissions.`);
+  const privateDirectory = (value: typeof configInfo) =>
+    value.isDirectory() && !value.isSymbolicLink() && (value.mode & 0o077) === 0;
+  if (!privateDirectory(configInfo) || !privateDirectory(directoryInfo) ||
+      !info.isFile() || info.isSymbolicLink() || (info.mode & 0o077) !== 0) {
+    throw new Error("Relay credential directories and files must be regular, owner-only resources.");
   }
   const value = readFileSync(path, "utf8").trim();
   if (value.length < 32 || value.length > 256 || /\s/.test(value)) {
