@@ -230,8 +230,9 @@ function exactObject(value: unknown, keys: string[]) {
   }
 }
 
-async function runNpm(
+async function runCommand(
   workspace: AgentWorkspace,
+  executable: string,
   args: string[],
   signal?: AbortSignal
 ) {
@@ -288,7 +289,7 @@ async function runNpm(
       }, COMMAND_TIMEOUT_MS);
       timeout.unref();
 
-      child = spawn("npm", args, {
+      child = spawn(executable, args, {
         cwd,
         env,
         detached: process.platform !== "win32",
@@ -304,7 +305,7 @@ async function runNpm(
       });
       child.once("error", error => finishError(error));
       child.once("close", (code, closeSignal) => {
-        // npm may exit while a script leaves descendants running with stdio
+        // A command may exit while a script leaves descendants running with stdio
         // redirected. Clean up any remaining members of the isolated group.
         terminateProcessTree(child);
         if (settled) return;
@@ -390,15 +391,46 @@ export async function dispatchAgentJob(job: AgentJob, signal?: AbortSignal) {
       if (job.payload.suite !== "all" && job.payload.suite !== "agent-bridge") {
         throw new Error("Test suite must be all or agent-bridge.");
       }
+      const cwd = getWorkspaceRoot(job.workspace);
+      const vitestEntry = resolve(cwd, "node_modules/vitest/vitest.mjs");
+      if (!existsSync(vitestEntry) || !lstatSync(vitestEntry).isFile()) {
+        throw new Error("Local Vitest JavaScript entry point was not found.");
+      }
       const args = job.payload.suite === "all"
-        ? ["test"]
-        : ["test", "--", "tests/agent-job-store.test.ts"];
-      return runNpm(job.workspace, args, signal);
+        ? [vitestEntry, "run"]
+        : [
+          vitestEntry,
+          "run",
+          "tests/agent-job-store.test.ts",
+          "tests/agent-bridge-device-registry.test.ts",
+          "tests/agent-bridge-dispatcher.test.ts",
+          "tests/agent-bridge-mcp-tools.test.ts",
+          "tests/agent-bridge-pocketagent-client.test.ts",
+          "tests/agent-bridge-remote-cli.test.ts",
+          "tests/agent-bridge-remote-client.test.ts",
+          "tests/agent-bridge-remote-observability.test.ts",
+          "tests/agent-bridge-remote-worker.test.ts",
+          "tests/agent-bridge-service.test.ts",
+          "tests/agent-bridge-worker.test.ts",
+          "tests/agent-relay-console-api.test.ts",
+          "tests/agent-relay-console-validation.test.ts"
+        ];
+      return runCommand(job.workspace, process.execPath, args, signal);
     }
 
     case "build": {
       exactObject(job.payload, []);
-      return runNpm(job.workspace, ["run", "build"], signal);
+      const cwd = getWorkspaceRoot(job.workspace);
+      const typescriptEntry = resolve(cwd, "node_modules/typescript/bin/tsc");
+      if (!existsSync(typescriptEntry) || !lstatSync(typescriptEntry).isFile()) {
+        throw new Error("Local TypeScript compiler entry point was not found.");
+      }
+      return runCommand(
+        job.workspace,
+        process.execPath,
+        [typescriptEntry, "-p", "tsconfig.json"],
+        signal
+      );
     }
 
     case "diagnose": {
