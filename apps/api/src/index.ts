@@ -7,8 +7,10 @@ import { ToolError } from "../../../packages/core/types.js";
 import { DeviceRegistry, type WorkspaceScope } from "../../../packages/agent-bridge/device-registry.js";
 import { AgentJobStore, type AgentWorkspace, type JobKind } from "../../../packages/agent-bridge/job-store.js";
 import { authorizeDeviceJob } from "../../../packages/agent-bridge/device-authorization.js";
+import { createRelayConsoleClient, validateRelayConsoleJob, type AgentRelayConsoleClient } from "../../../packages/agent-bridge/relay-console.js";
 
-export const app = express();
+export function createApp(options: { createRelayClient?: () => AgentRelayConsoleClient } = {}) {
+const app = express();
 
 const allowedOrigins = new Set(
   (process.env.MAHFAL_API_CORS_ORIGINS ?? "")
@@ -85,6 +87,87 @@ function bridgeError(res: express.Response, error: unknown, status = 400) {
     }
   });
 }
+
+const relayClient = () => (options.createRelayClient ?? createRelayConsoleClient)();
+
+// Hosted Agent Relay console endpoints. Only the local API bearer token is
+// accepted from the browser; relay and device credentials stay on this host.
+app.get("/api/agent-relay/devices", requireApiToken, async (_req, res) => {
+  try {
+    return res.json(await relayClient().listDevices());
+  } catch {
+    return res.status(503).json({
+      error: { code: "AGENT_RELAY_UNAVAILABLE", message: "Hosted Agent Relay is unavailable or not configured on this host." }
+    });
+  }
+});
+
+app.get("/api/agent-relay/jobs", requireApiToken, async (req, res) => {
+  const rawLimit = req.query.limit;
+  const limit = rawLimit === undefined ? 20 : Number(rawLimit);
+  if (!Number.isInteger(limit) || limit < 1 || limit > 50) {
+    return res.status(400).json({
+      error: { code: "INVALID_LIMIT", message: "limit must be an integer from 1 to 50." }
+    });
+  }
+  try {
+    return res.json(await relayClient().listJobs(limit));
+  } catch {
+    return res.status(503).json({
+      error: { code: "AGENT_RELAY_UNAVAILABLE", message: "Hosted Agent Relay is unavailable or not configured on this host." }
+    });
+  }
+});
+
+app.get("/api/agent-relay/jobs/:jobId", requireApiToken, async (req, res) => {
+  const jobId = req.params.jobId as string;
+  if (!/^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(jobId)) {
+    return res.status(400).json({
+      error: { code: "INVALID_JOB_ID", message: "A valid job UUID is required." }
+    });
+  }
+  try {
+    return res.json(await relayClient().getJob(jobId));
+  } catch {
+    return res.status(503).json({
+      error: { code: "AGENT_RELAY_UNAVAILABLE", message: "Unable to retrieve the hosted job." }
+    });
+  }
+});
+
+app.post("/api/agent-relay/jobs", requireApiToken, async (req, res) => {
+  try {
+    validateRelayConsoleJob(req.body);
+  } catch (error) {
+    return bridgeError(res, error, 400);
+  }
+  try {
+    const { kind, workspace, payload } = req.body;
+    const result = await relayClient().createJob({ kind, workspace, payload });
+    return res.status(202).json(result);
+  } catch {
+    return res.status(502).json({
+      error: { code: "AGENT_RELAY_SUBMISSION_FAILED", message: "The relay rejected or could not accept the job. Check workspace grants and relay connectivity." }
+    });
+  }
+});
+
+app.post("/api/agent-relay/approvals/:approvalId/decision", requireApiToken, async (req, res) => {
+  const approvalId = req.params.approvalId as string;
+  if (!/^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(approvalId) ||
+      (req.body?.decision !== "approved" && req.body?.decision !== "rejected")) {
+    return res.status(400).json({
+      error: { code: "INVALID_APPROVAL_DECISION", message: "A valid approval ID and approved/rejected decision are required." }
+    });
+  }
+  try {
+    return res.json(await relayClient().decideApproval(approvalId, req.body.decision));
+  } catch {
+    return res.status(502).json({
+      error: { code: "AGENT_RELAY_APPROVAL_FAILED", message: "The relay could not process this approval decision." }
+    });
+  }
+});
 
 // Pairing and management operations are protected by the server API token.
 // Device tokens are returned only by the one-time pairing response.
@@ -275,3 +358,8 @@ if (process.env.NODE_ENV !== "test") {
     console.log(`MAHFAL Tools API listening on http://${host}:${port}`);
   });
 }
+
+return app;
+}
+
+export const app = createApp();
