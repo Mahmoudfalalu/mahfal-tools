@@ -43,7 +43,7 @@ const SESSION_COOKIE_NAME = "mahfal_console_session";
 const SESSION_TTL_SECONDS = 8 * 60 * 60;
 
 function isValidBearerToken(req: express.Request, expected: string): boolean {
-  const match = /^Bearer\\s+([^\\s]+)$/i.exec(req.get("authorization") ?? "");
+  const match = /^Bearer\s+([^\s]+)$/i.exec(req.get("authorization") ?? "");
   const supplied = Buffer.from(match?.[1] ?? "");
   const expectedBuffer = Buffer.from(expected);
   return supplied.length === expectedBuffer.length &&
@@ -60,7 +60,7 @@ function isValidSessionCookie(req: express.Request, secret: string): boolean {
   const separator = value.indexOf(".");
   if (separator < 1) return false;
   const expiresAt = value.slice(0, separator);
-  if (!/^\\d{10,13}$/.test(expiresAt)) return false;
+  if (!/^\d{10,13}$/.test(expiresAt)) return false;
   const expiry = Number(expiresAt);
   const now = Math.floor(Date.now() / 1000);
   if (!Number.isSafeInteger(expiry) || expiry <= now || expiry > now + SESSION_TTL_SECONDS + 60) return false;
