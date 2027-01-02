@@ -64,7 +64,7 @@ describe("MAHFAL Agent Console API", () => {
     expect(setCookie).toContain("HttpOnly");
     expect(setCookie).toContain("SameSite=Strict");
     const cookie = setCookie.split(";")[0];
-    expect(cookie).toMatch(/^mahfal_console_session=\d+\\.[a-f0-9]{64}$/);
+    expect(cookie).toMatch(/^mahfal_console_session=\d+\.[a-f0-9]{64}$/);
 
     const session = await fetch(`${baseUrl}/api/session`, {
       headers: { Cookie: cookie }
