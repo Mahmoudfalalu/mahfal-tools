@@ -2,6 +2,10 @@
 
 An open-source, tool-first platform for deterministic utilities exposed through REST and MCP. The first example is a JSON cleaner/validator. Both interfaces call the same handler.
 
+## Agent Console
+
+See [docs/AGENT_CONSOLE.md](docs/AGENT_CONSOLE.md) for local Termux setup, authentication, supported operations, and network-safety requirements.
+
 ## Requirements
 - Node.js 20+
 - npm 10+
