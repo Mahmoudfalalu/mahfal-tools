@@ -111,14 +111,10 @@ export default function App() {
   }
 
   async function relayRequest(path: string, init: RequestInit = {}) {
-    const response = await fetch(path, {
-      ...init,
-      headers: {
-        Authorization: `Bearer ${relayToken.trim()}`,
-        ...(init.body ? { "Content-Type": "application/json" } : {}),
-        ...(init.headers ?? {})
-      }
-    });
+    const headers = new Headers(init.headers);
+    headers.set("Authorization", `Bearer ${relayToken.trim()}`);
+    if (init.body) headers.set("Content-Type", "application/json");
+    const response = await fetch(path, { ...init, headers });
     const data = await response.json().catch(() => ({}));
     if (!response.ok) {
       if (response.status === 401) setRelayAuthenticated(false);
@@ -160,8 +156,9 @@ export default function App() {
       ]);
       setRelayDevices(devices.devices ?? []);
       setRelayJobs(jobs.jobs ?? []);
-      if (relaySelectedJob?.id) {
-        const detail = await relayRequest(`/api/agent-relay/jobs/${encodeURIComponent(relaySelectedJob.id)}`);
+      const selectedId = relaySelectedJob?.job?.id ?? relaySelectedJob?.job?.job_id ?? relaySelectedJob?.id;
+      if (selectedId) {
+        const detail = await relayRequest(`/api/agent-relay/jobs/${encodeURIComponent(selectedId)}`);
         setRelaySelectedJob(detail);
       }
     } catch (error) {
