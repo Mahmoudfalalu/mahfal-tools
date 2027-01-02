@@ -99,6 +99,23 @@ describe("MAHFAL Agent Console API", () => {
     expect((await jobsResponse.json()).jobs[0].id).toBe(JOB_ID);
   });
 
+  it("returns manifest schemas for the generic tool runner", async () => {
+    const response = await fetch(`${baseUrl}/api/tools`, { headers: authHeaders() });
+    expect(response.status).toBe(200);
+    const data = await response.json();
+    expect(data.tools.length).toBeGreaterThan(0);
+    expect(data.tools.every((tool: any) => tool.input_schema && tool.output_schema)).toBe(true);
+  });
+
+  it("rejects an invalid bearer token when creating a browser session", async () => {
+    const response = await fetch(`${baseUrl}/api/session`, {
+      method: "POST",
+      headers: { Authorization: "Bearer invalid-token" }
+    });
+    expect(response.status).toBe(401);
+    expect(response.headers.get("set-cookie")).toBeNull();
+  });
+
   it("rejects traversal before contacting the relay", async () => {
     createJob.mockClear();
     const response = await fetch(`${baseUrl}/api/agent-relay/jobs`, {
