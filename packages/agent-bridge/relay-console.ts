@@ -29,7 +29,7 @@ function readPrivateSecret(filename: string): string {
     throw new Error("Relay credential files must be regular files with owner-only permissions.");
   }
   const value = readFileSync(path, "utf8").trim();
-  if (value.length < 32 || value.length > 256 || /\\s/.test(value)) {
+  if (value.length < 32 || value.length > 256 || value.split("").some((character) => character.charCodeAt(0) <= 32 || character.charCodeAt(0) === 127)) {
     throw new Error("A relay credential file contains an invalid token.");
   }
   return value;
@@ -97,7 +97,7 @@ export function validateRelayConsoleJob(
     case "edit":
       exact(["file_path", "content", "mode"]);
       if (!validPath(payload.file_path) || typeof payload.content !== "string" ||
-          payload.content.includes("\\0") || Buffer.byteLength(payload.content, "utf8") > 128 * 1024 ||
+          payload.content.includes(String.fromCharCode(0)) || Buffer.byteLength(payload.content, "utf8") > 128 * 1024 ||
           (payload.mode !== "create" && payload.mode !== "replace")) {
         throw new Error("edit requires a permitted file_path, content up to 128 KB, and create or replace mode.");
       }
