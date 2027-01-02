@@ -54,6 +54,40 @@ describe("MAHFAL Agent Console API", () => {
     expect(response.status).toBe(401);
   });
 
+  it("exchanges the bearer token for an HttpOnly session cookie", async () => {
+    const login = await fetch(`${baseUrl}/api/session`, {
+      method: "POST",
+      headers: authHeaders()
+    });
+    expect(login.status).toBe(200);
+    const setCookie = login.headers.get("set-cookie") ?? "";
+    expect(setCookie).toContain("HttpOnly");
+    expect(setCookie).toContain("SameSite=Strict");
+    const cookie = setCookie.split(";")[0];
+    expect(cookie).toMatch(/^mahfal_console_session=\\d+\\.[a-f0-9]{64}$/);
+
+    const session = await fetch(`${baseUrl}/api/session`, {
+      headers: { Cookie: cookie }
+    });
+    expect(session.status).toBe(200);
+    expect((await session.json()).authenticated).toBe(true);
+
+    const devices = await fetch(`${baseUrl}/api/agent-relay/devices`, {
+      headers: { Cookie: cookie }
+    });
+    expect(devices.status).toBe(200);
+
+    const logout = await fetch(`${baseUrl}/api/session`, { method: "DELETE" });
+    expect(logout.status).toBe(204);
+  });
+
+  it("rejects malformed or forged browser session cookies", async () => {
+    const response = await fetch(`${baseUrl}/api/session`, {
+      headers: { Cookie: "mahfal_console_session=9999999999.not-a-signature" }
+    });
+    expect(response.status).toBe(401);
+  });
+
   it("lists devices and jobs through the injected relay client", async () => {
     const [devicesResponse, jobsResponse] = await Promise.all([
       fetch(`${baseUrl}/api/agent-relay/devices`, { headers: authHeaders() }),
