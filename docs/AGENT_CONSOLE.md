@@ -29,11 +29,17 @@ The API command loads `.env` and `$HOME/.config/mahfal-tools/agent-relay.env`. I
 
 The credential directory and files must not be accessible by group or other users. Never paste these relay credentials into the browser.
 
-## Browser authentication
+## Browser authentication and session recovery
 
-The console asks for the existing `MAHFAL_API_TOKEN` configured in the local `.env`. The browser keeps this token in page memory only; it does not write it to localStorage, sessionStorage, cookies, or the URL. Reloading or disconnecting clears the token.
+The console asks once for the existing `MAHFAL_API_TOKEN` configured in the local `.env`. The API exchanges it for a short-lived, signed, `HttpOnly`, `SameSite=Strict` session cookie (8-hour lifetime). The raw API token is cleared from React state after login and is never written to localStorage, sessionStorage, or the URL. The cookie contains only an expiry and HMAC signature; it does not contain the API token. Disconnect clears the browser cookie.
 
-All console API routes require the bearer token. Relay and device credentials remain on the API host.
+Authenticated API routes accept either the existing bearer token (for compatible clients) or the signed browser session cookie. Relay and device credentials remain on the API host. Keep the console on loopback during local development; use HTTPS for any separately reviewed remote deployment.
+
+## Live job updates and registered tools
+
+The console refreshes devices, recent jobs, and the currently selected job every four seconds while authenticated. It restores the browser session after reload and remembers the selected page and selected job ID in localStorage; no credentials are stored there.
+
+The Tools Directory exposes every registered tool with its manifest input schema. Use **Run with JSON** to execute any registered tool through the authenticated `POST /api/tools/:name` API. Dedicated forms remain available for JSON Cleaner, DNS Lookup, and Hash Generator.
 
 ## Supported operations
 
