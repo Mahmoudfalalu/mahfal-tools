@@ -420,7 +420,17 @@ export async function dispatchAgentJob(job: AgentJob, signal?: AbortSignal) {
 
     case "build": {
       exactObject(job.payload, []);
-      return runCommand(job.workspace, "npm", ["run", "build"], signal);
+      const cwd = getWorkspaceRoot(job.workspace);
+      const typescriptEntry = resolve(cwd, "node_modules/typescript/bin/tsc");
+      if (!existsSync(typescriptEntry) || !lstatSync(typescriptEntry).isFile()) {
+        throw new Error("Local TypeScript compiler entry point was not found.");
+      }
+      return runCommand(
+        job.workspace,
+        process.execPath,
+        [typescriptEntry, "-p", "tsconfig.json"],
+        signal
+      );
     }
 
     case "diagnose": {
