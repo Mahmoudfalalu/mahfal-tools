@@ -2,6 +2,7 @@ import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { getTool, listTools } from "./registry.js";
 import { runTool } from "./runner.js";
 import { jsonSchemaToZodObject } from "./schema-converter.js";
+import { registerAgentRelayTools } from "../agent-bridge/mcp-tools.js";
 
 function formatToolTitle(name: string): string {
   return name
@@ -46,4 +47,6 @@ export function registerMahfalTools(server: McpServer): void {
       }
     );
   }
+
+  registerAgentRelayTools(server);
 }
