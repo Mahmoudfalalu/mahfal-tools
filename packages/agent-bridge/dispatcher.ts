@@ -398,7 +398,23 @@ export async function dispatchAgentJob(job: AgentJob, signal?: AbortSignal) {
       }
       const args = job.payload.suite === "all"
         ? [vitestEntry, "run"]
-        : [vitestEntry, "run", "tests/agent-job-store.test.ts", "tests/agent-bridge-*.test.ts", "tests/agent-relay-console-*.test.ts"];
+        : [
+          vitestEntry,
+          "run",
+          "tests/agent-job-store.test.ts",
+          "tests/agent-bridge-device-registry.test.ts",
+          "tests/agent-bridge-dispatcher.test.ts",
+          "tests/agent-bridge-mcp-tools.test.ts",
+          "tests/agent-bridge-pocketagent-client.test.ts",
+          "tests/agent-bridge-remote-cli.test.ts",
+          "tests/agent-bridge-remote-client.test.ts",
+          "tests/agent-bridge-remote-observability.test.ts",
+          "tests/agent-bridge-remote-worker.test.ts",
+          "tests/agent-bridge-service.test.ts",
+          "tests/agent-bridge-worker.test.ts",
+          "tests/agent-relay-console-api.test.ts",
+          "tests/agent-relay-console-validation.test.ts"
+        ];
       return runCommand(job.workspace, process.execPath, args, signal);
     }
 
