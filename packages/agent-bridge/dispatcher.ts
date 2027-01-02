@@ -305,7 +305,7 @@ async function runCommand(
       });
       child.once("error", error => finishError(error));
       child.once("close", (code, closeSignal) => {
-        // npm may exit while a script leaves descendants running with stdio
+        // A command may exit while a script leaves descendants running with stdio
         // redirected. Clean up any remaining members of the isolated group.
         terminateProcessTree(child);
         if (settled) return;
